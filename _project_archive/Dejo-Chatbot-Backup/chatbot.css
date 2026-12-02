@@ -1,0 +1,188 @@
+.dejo-chatbot {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 9999;
+  font-family: Arial, sans-serif;
+}
+
+.dejo-chat-launcher {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 132px;
+  padding: 14px 18px;
+  border: 1px solid #a9c4e8;
+  border-radius: 999px;
+  background: #141b27;
+  color: #fff;
+  box-shadow: 0 10px 30px rgba(20, 27, 39, 0.2);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dejo-chat-launcher:hover {
+  background: #496b9b;
+}
+
+.dejo-chat-launcher > span {
+  white-space: nowrap;
+}
+
+.dejo-chat-window {
+  display: flex;
+  flex-direction: column;
+  width: 370px;
+  height: 510px;
+  max-height: calc(100vh - 110px);
+  margin-bottom: 14px;
+  overflow: hidden;
+  border: 1px solid #a9c4e8;
+  border-radius: 18px;
+  background: #f4f7fb;
+  box-shadow: 0 20px 60px rgba(20, 27, 39, 0.24);
+}
+
+.dejo-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 20px;
+  background: #141b27;
+  color: #fff;
+}
+
+.dejo-chat-header > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dejo-chat-header strong {
+  font-size: 16px;
+}
+
+.dejo-chat-header span {
+  font-size: 11px;
+  color: #a9c4e8;
+}
+
+.dejo-chat-header button {
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 25px;
+  cursor: pointer;
+}
+
+.dejo-chat-messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 15px;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.dejo-chat-message {
+  max-width: 92%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dejo-chat-message p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.dejo-chat-message.assistant {
+  align-self: flex-start;
+  border: 1px solid #d6e3f3;
+  border-bottom-left-radius: 4px;
+  background: #fff;
+  color: #141b27;
+}
+
+.dejo-chat-message.user {
+  align-self: flex-end;
+  border-bottom-right-radius: 4px;
+  background: #496b9b;
+  color: #fff;
+}
+
+.dejo-chat-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.dejo-chat-suggestions button {
+  padding: 7px 10px;
+  border: 1px solid #a9c4e8;
+  border-radius: 999px;
+  background: #f4f7fb;
+  color: #36557f;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dejo-chat-suggestions button:hover {
+  background: #e2ecf8;
+}
+
+.dejo-chat-form {
+  display: flex;
+  gap: 8px;
+  padding: 14px;
+  border-top: 1px solid #d6e3f3;
+  background: #fff;
+}
+
+.dejo-chat-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #a9c4e8;
+  border-radius: 9px;
+  outline: none;
+  background: #f4f7fb;
+  color: #141b27;
+  font-size: 12px;
+}
+
+.dejo-chat-form input:focus {
+  border-color: #496b9b;
+}
+
+.dejo-chat-form button {
+  padding: 10px 15px;
+  border: 0;
+  border-radius: 9px;
+  background: #496b9b;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dejo-chat-form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 480px) {
+  .dejo-chatbot {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .dejo-chat-window {
+    width: calc(100vw - 24px);
+    height: min(510px, calc(100vh - 100px));
+  }
+}

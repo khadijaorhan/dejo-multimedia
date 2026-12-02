@@ -1,0 +1,2803 @@
+﻿
+========== frontend\src\pages\Editor.tsx ==========
+
+import { processQuantization } from '../services/quantizationApi';
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent, CSSProperties } from 'react';
+import { Link } from 'react-router-dom';
+
+import BeforeAfter from '../components/BeforeAfter';
+import { useAuth } from '../context/AuthContext';
+import { saveGalleryItem } from '../services/myGalleryApi';
+import { imageSections } from '../tools/registry';
+
+import {
+  processGrayscale,
+  processBinary,
+  processResize,
+  processRotate,
+  processDisplay,
+  getImageProperties,
+  getPixelInformation,
+  type ImageProperties,
+  type PixelInformation,
+  type RotationDirection,
+} from '../services/api';
+
+import {
+  generateHistogram,
+  verifyHistogramPixels,
+  type HistogramOperation,
+  type HistogramVerification,
+} from '../services/histogramApi';
+
+import {
+  processColorModel,
+  convertPixelToCMYK,
+  type ColorModelOperation,
+  type PixelCMYKResult,
+} from '../services/colorModelsApi';
+
+import '../styles/editor.css';
+
+type ViewMode = 'editor' | 'comparison';
+type Theme = 'light' | 'dark';
+
+type Dimensions = {
+  width: number;
+  height: number;
+};
+
+type PipelineResult = {
+  cmyk: string;
+  reconstructed: string;
+};
+
+function getInitialTheme(): Theme {
+  return localStorage.getItem('dejo-theme') === 'dark'
+    ? 'dark'
+    : 'light';
+}
+
+const pipelineCardStyle: CSSProperties = {
+  minWidth: 0,
+  padding: '18px',
+  border: '1px solid #A9C4E8',
+  borderRadius: '14px',
+  background: '#F4F7FB',
+  color: '#141B27',
+  boxShadow: '0 8px 24px rgba(20, 27, 39, 0.06)',
+};
+
+const pipelineImageStyle: CSSProperties = {
+  display: 'block',
+  width: '100%',
+  height: '230px',
+  objectFit: 'contain',
+  background: '#FFFFFF',
+  borderRadius: '9px',
+};
+
+const pipelineLabelStyle: CSSProperties = {
+  display: 'block',
+  color: '#496B9B',
+  fontSize: '12px',
+  fontWeight: 700,
+  letterSpacing: '1.5px',
+  marginBottom: '9px',
+};
+
+const pipelineTitleStyle: CSSProperties = {
+  margin: '0 0 15px',
+  fontSize: '18px',
+  fontWeight: 700,
+};
+
+const pipelineDescriptionStyle: CSSProperties = {
+  margin: '13px 0 0',
+  color: '#53647B',
+  fontSize: '13px',
+  lineHeight: 1.7,
+};
+
+function Editor() {
+  const { user, token } = useAuth();
+  const [savingGallery, setSavingGallery] = useState(false);
+  const [galleryMessage, setGalleryMessage] = useState('');
+  const [galleryResultOperation, setGalleryResultOperation] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const processingRef = useRef(false);
+  const imageVersionRef = useRef(0);
+
+  const generatedUrlsRef = useRef<Set<string>>(new Set());
+
+  const [originalImage, setOriginalImage] = useState<string | null>(
+    () => sessionStorage.getItem('dejo-selected-image')
+  );
+
+  const [processedImage, setProcessedImage] = useState<string | null>(
+    () => sessionStorage.getItem('dejo-selected-image')
+  );
+
+  const [fileName, setFileName] = useState('image');
+
+  const [viewMode, setViewMode] = useState<ViewMode>('editor');
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState('04');
+  const [activeTool, setActiveTool] = useState('grayscale');
+
+  const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState('');
+
+  const [width, setWidth] = useState('300');
+  const [height, setHeight] = useState('300');
+  const [threshold, setThreshold] = useState('127');
+
+  const [rotation, setRotation] =
+    useState<RotationDirection>('clockwise');
+
+  const [pixelX, setPixelX] = useState('0');
+  const [pixelY, setPixelY] = useState('0');
+
+  const [originalDimensions, setOriginalDimensions] =
+    useState<Dimensions | null>(null);
+
+  const [properties, setProperties] =
+    useState<ImageProperties | null>(null);
+
+  const [pixelInfo, setPixelInfo] =
+    useState<PixelInformation | null>(null);
+
+  const [histogramImage, setHistogramImage] =
+    useState<string | null>(null);
+
+  const [histogramVerification, setHistogramVerification] =
+    useState<HistogramVerification | null>(null);
+
+  const [colorModelImage, setColorModelImage] =
+    useState<string | null>(null);
+
+  const [pixelCMYK, setPixelCMYK] =
+    useState<PixelCMYKResult | null>(null);
+
+  const [pipelineResult, setPipelineResult] =
+    useState<PipelineResult | null>(null);
+
+  const [rgbRed, setRgbRed] = useState('255');
+  const [rgbGreen, setRgbGreen] = useState('0');
+  const [rgbBlue, setRgbBlue] = useState('0');
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('dejo-theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!originalImage) {
+      setOriginalDimensions(null);
+      return;
+    }
+
+    let cancelled = false;
+    const image = new Image();
+
+    image.onload = () => {
+      if (cancelled) return;
+
+      const dimensions = {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      };
+
+      setOriginalDimensions(dimensions);
+      setWidth(String(dimensions.width));
+      setHeight(String(dimensions.height));
+    };
+
+    image.onerror = () => {
+      if (!cancelled) {
+        setOriginalDimensions(null);
+      }
+    };
+
+    image.src = originalImage;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [originalImage]);
+
+  useEffect(() => {
+    const urls = generatedUrlsRef.current;
+
+    return () => {
+      urls.forEach((url) => {
+        URL.revokeObjectURL(url);
+      });
+
+      urls.clear();
+    };
+  }, []);
+
+  const currentSection = imageSections.find(
+    (section) => section.id === activeSection
+  );
+
+  const currentTool = currentSection?.tools.find(
+    (tool) => tool.id === activeTool
+  );
+
+  const isPipeline =
+    activeSection === '06' && activeTool === 'reconstruct';
+
+  const isSection06ImageTool =
+    activeSection === '06' &&
+    (activeTool === 'cmy' || activeTool === 'cmy_split' || activeTool === 'cmy_merge' || activeTool === 'cmyk' || activeTool === 'reconstruct');
+
+  const canConvertPixelWithoutImage =
+    activeSection === '06' && activeTool === 'pixel_cmyk';
+
+  const comparisonImage =
+    activeSection === '06'
+      ? isPipeline
+        ? pipelineResult?.reconstructed ?? null
+        : colorModelImage
+      : processedImage;
+
+  const previewImage =
+    activeSection === '05'
+      ? originalImage
+      : activeSection === '06'
+        ? (activeTool === 'cmy' || activeTool === 'cmy_split' || activeTool === 'cmy_merge' || activeTool === 'cmyk')
+          ? colorModelImage ?? originalImage
+          : originalImage
+        : processedImage;
+
+  function rememberGeneratedUrl(url: string) {
+    if (url.startsWith('blob:')) {
+      generatedUrlsRef.current.add(url);
+    }
+  }
+
+  function clearHistogram() {
+    setHistogramImage(null);
+    setHistogramVerification(null);
+  }
+
+  function clearColorModels() {
+    setColorModelImage(null);
+    setPixelCMYK(null);
+    setPipelineResult(null);
+  }
+
+  function clearResults() {
+    setGalleryMessage('');
+    setGalleryResultOperation('');
+    setProperties(null);
+    setPixelInfo(null);
+
+    clearHistogram();
+    clearColorModels();
+
+    setError('');
+  }
+
+  function handleUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setError('Please upload a valid image.');
+      event.target.value = '';
+      return;
+    }
+
+    imageVersionRef.current += 1;
+    const imageVersion = imageVersionRef.current;
+
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      if (imageVersion !== imageVersionRef.current) return;
+      if (typeof reader.result !== 'string') return;
+
+      setOriginalImage(reader.result);
+      setProcessedImage(reader.result);
+      setFileName(file.name);
+
+      setViewMode('editor');
+      setThreshold('127');
+      setPixelX('0');
+      setPixelY('0');
+
+      clearResults();
+
+      sessionStorage.setItem(
+        'dejo-selected-image',
+        reader.result
+      );
+    };
+
+    reader.onerror = () => {
+      if (imageVersion === imageVersionRef.current) {
+        setError('Could not open this image.');
+      }
+    };
+
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  }
+
+  async function handleApply() {
+    if (
+      (!originalImage && !canConvertPixelWithoutImage) ||
+      !currentTool?.available ||
+      processingRef.current
+    ) {
+      return;
+    }
+
+    const selectedWidth = Number(width);
+    const selectedHeight = Number(height);
+    const selectedThreshold = Number(threshold);
+    const selectedX = Number(pixelX);
+    const selectedY = Number(pixelY);
+
+    if (activeSection === '04' && activeTool === 'resize') {
+      if (
+        width.trim() === '' ||
+        height.trim() === '' ||
+        !Number.isInteger(selectedWidth) ||
+        !Number.isInteger(selectedHeight) ||
+        selectedWidth < 1 ||
+        selectedHeight < 1 ||
+        selectedWidth > 10000 ||
+        selectedHeight > 10000 ||
+        selectedWidth * selectedHeight > 25000000
+      ) {
+        setError(
+          'Enter valid dimensions (1-10000 px, maximum 25 million pixels).'
+        );
+        return;
+      }
+    }
+
+    if (activeSection === '04' && activeTool === 'binary') {
+      if (
+        threshold.trim() === '' ||
+        !Number.isInteger(selectedThreshold) ||
+        selectedThreshold < 0 ||
+        selectedThreshold > 255
+      ) {
+        setError('Threshold must be between 0 and 255.');
+        return;
+      }
+    }
+
+    if (activeSection === '04' && activeTool === 'pixel') {
+      if (
+        pixelX.trim() === '' ||
+        pixelY.trim() === '' ||
+        !Number.isInteger(selectedX) ||
+        !Number.isInteger(selectedY) ||
+        selectedX < 0 ||
+        selectedY < 0 ||
+        !originalDimensions ||
+        selectedX >= originalDimensions.width ||
+        selectedY >= originalDimensions.height
+      ) {
+        setError('Enter valid pixel coordinates.');
+        return;
+      }
+    }
+
+    if (activeSection === '06' && activeTool === 'pixel_cmyk') {
+      const inputs = [rgbRed, rgbGreen, rgbBlue];
+
+      const invalid = inputs.some((value) => {
+        const number = Number(value);
+
+        return (
+          value.trim() === '' ||
+          !Number.isInteger(number) ||
+          number < 0 ||
+          number > 255
+        );
+      });
+
+      if (invalid) {
+        setError(
+          'RGB values must be whole numbers between 0 and 255.'
+        );
+        return;
+      }
+    }
+
+    processingRef.current = true;
+    setProcessing(true);
+    clearResults();
+
+    const imageVersion = imageVersionRef.current;
+
+    try {
+      // SECTION 06: SINGLE-PIXEL CONVERSION
+      if (activeSection === '06' && activeTool === 'pixel_cmyk') {
+        const result = await convertPixelToCMYK(
+          Number(rgbRed),
+          Number(rgbGreen),
+          Number(rgbBlue)
+        );
+
+        if (imageVersion === imageVersionRef.current) {
+          setPixelCMYK(result);
+        }
+
+        return;
+      }
+
+      if (!originalImage) {
+        throw new Error('Please upload an image first.');
+      }
+
+      const response = await fetch(originalImage);
+
+      if (!response.ok) {
+        throw new Error('Could not read the original image.');
+      }
+
+      const imageBlob = await response.blob();
+
+      // SECTION 05: HISTOGRAMS
+      if (activeSection === '05') {
+        if (activeTool === 'verify') {
+          const result = await verifyHistogramPixels(imageBlob);
+
+          if (imageVersion === imageVersionRef.current) {
+            setHistogramVerification(result);
+          }
+
+          return;
+        }
+
+        const result = await generateHistogram(
+          imageBlob,
+          activeTool as HistogramOperation
+        );
+
+        if (imageVersion !== imageVersionRef.current) {
+          URL.revokeObjectURL(result);
+          return;
+        }
+
+        rememberGeneratedUrl(result);
+        setHistogramImage(result);
+        setGalleryResultOperation(currentTool?.name ?? activeTool);
+
+        return;
+      }
+
+      // SECTION 06: RGB RECONSTRUCTION PIPELINE
+      if (isPipeline) {
+        // These are the existing instructor-based operations.
+        // No new image-processing algorithm is introduced.
+
+        const [cmykResponse, reconstructionResponse] =
+          await Promise.allSettled([
+            processColorModel(imageBlob, 'cmyk'),
+            processColorModel(imageBlob, 'reconstruct'),
+          ]);
+
+        // Both requests must succeed before showing the pipeline.
+        if (
+          cmykResponse.status === 'rejected' ||
+          reconstructionResponse.status === 'rejected'
+        ) {
+          if (cmykResponse.status === 'fulfilled') {
+            URL.revokeObjectURL(cmykResponse.value);
+          }
+
+          if (reconstructionResponse.status === 'fulfilled') {
+            URL.revokeObjectURL(reconstructionResponse.value);
+          }
+
+          const reason =
+            cmykResponse.status === 'rejected'
+              ? cmykResponse.reason
+              : reconstructionResponse.status === 'rejected'
+                ? reconstructionResponse.reason
+                : null;
+
+          throw reason instanceof Error
+            ? reason
+            : new Error('Could not generate the reconstruction pipeline.');
+        }
+
+        const cmykUrl = cmykResponse.value;
+        const reconstructedUrl = reconstructionResponse.value;
+
+        if (imageVersion !== imageVersionRef.current) {
+          URL.revokeObjectURL(cmykUrl);
+          URL.revokeObjectURL(reconstructedUrl);
+          return;
+        }
+
+        rememberGeneratedUrl(cmykUrl);
+        rememberGeneratedUrl(reconstructedUrl);
+
+        setGalleryResultOperation('RGB Reconstruction');
+        setPipelineResult({
+          cmyk: cmykUrl,
+          reconstructed: reconstructedUrl,
+        });
+
+        return;
+      }
+
+      // SECTION 06: CMY / CMYK
+      if (activeSection === '06') {
+        const result = await processColorModel(
+          imageBlob,
+          activeTool as ColorModelOperation
+        );
+
+        if (imageVersion !== imageVersionRef.current) {
+          URL.revokeObjectURL(result);
+          return;
+        }
+
+        rememberGeneratedUrl(result);
+        setColorModelImage(result);
+        setGalleryResultOperation(currentTool?.name ?? activeTool);
+
+        return;
+      }
+
+      // SECTION 07: IMAGE QUANTIZATION
+      if (activeSection === '07') {
+        const bits = Number(activeTool.replace('quantize_', ''));
+        if (![1, 2, 3, 4, 5].includes(bits)) {
+          throw new Error('Unsupported quantization tool.');
+        }
+        const result = await processQuantization(imageBlob, bits);
+        if (imageVersion !== imageVersionRef.current) {
+          URL.revokeObjectURL(result);
+          return;
+        }
+        rememberGeneratedUrl(result);
+        setProcessedImage(result);
+        setGalleryResultOperation(currentTool?.name ?? activeTool);
+        return;
+      }
+
+      // SECTION 04: DIGITAL IMAGES
+      if (activeSection !== '04') {
+        throw new Error('This section is not available yet.');
+      }
+
+      if (activeTool === 'properties') {
+        const result = await getImageProperties(imageBlob);
+
+        if (imageVersion === imageVersionRef.current) {
+          setProperties(result);
+        }
+
+        return;
+      }
+
+      if (activeTool === 'pixel') {
+        const result = await getPixelInformation(
+          imageBlob,
+          selectedX,
+          selectedY
+        );
+
+        if (imageVersion === imageVersionRef.current) {
+          setPixelInfo(result);
+        }
+
+        return;
+      }
+
+      let result: string;
+
+      switch (activeTool) {
+        case 'grayscale':
+          result = await processGrayscale(imageBlob);
+          break;
+
+        case 'binary':
+          result = await processBinary(
+            imageBlob,
+            selectedThreshold
+          );
+          break;
+
+        case 'resize':
+          result = await processResize(
+            imageBlob,
+            selectedWidth,
+            selectedHeight
+          );
+          break;
+
+        case 'rotate':
+          result = await processRotate(
+            imageBlob,
+            rotation
+          );
+          break;
+
+        case 'display':
+          result = await processDisplay(imageBlob);
+          break;
+
+        default:
+          throw new Error('This tool is not available yet.');
+      }
+
+      if (imageVersion !== imageVersionRef.current) {
+        URL.revokeObjectURL(result);
+        return;
+      }
+
+      rememberGeneratedUrl(result);
+      setProcessedImage(result);
+      setGalleryResultOperation(currentTool?.name ?? activeTool);
+    } catch (caughtError) {
+      if (imageVersion === imageVersionRef.current) {
+        setError(
+          caughtError instanceof Error
+            ? caughtError.message
+            : 'Image processing failed.'
+        );
+      }
+    } finally {
+      processingRef.current = false;
+      setProcessing(false);
+    }
+  }
+
+  function handleReset() {
+    imageVersionRef.current += 1;
+
+    setProcessedImage(originalImage);
+    setViewMode('editor');
+
+    clearResults();
+  }
+
+  function handleRemoveImage() {
+    imageVersionRef.current += 1;
+
+    setOriginalImage(null);
+    setProcessedImage(null);
+    setOriginalDimensions(null);
+
+    setFileName('image');
+    setViewMode('editor');
+
+    setWidth('300');
+    setHeight('300');
+    setThreshold('127');
+
+    setPixelX('0');
+    setPixelY('0');
+
+    clearResults();
+
+    sessionStorage.removeItem('dejo-selected-image');
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }
+
+  const galleryProcessedImage =
+    activeSection === '05' ? histogramImage :
+    activeSection === '06' ? (isPipeline ? pipelineResult?.reconstructed : colorModelImage) :
+    galleryResultOperation ? processedImage : null;
+
+  async function handleSaveToGallery() {
+    if (!originalImage || !galleryProcessedImage || !galleryResultOperation || savingGallery) return;
+    if (!token || !user) {
+      setGalleryMessage('Please sign in to save images to My Gallery.');
+      return;
+    }
+    setSavingGallery(true);
+    setGalleryMessage('');
+    try {
+      await saveGalleryItem(
+        token,
+        fileName.replace(/\.[^.]+$/, '') || 'Untitled image',
+        `${currentSection?.name ?? 'Section'} / ${galleryResultOperation}`,
+        originalImage,
+        galleryProcessedImage,
+      );
+      setGalleryMessage('Saved successfully! Open My Gallery to view Before / After.');
+    } catch (caught) {
+      setGalleryMessage(caught instanceof Error ? caught.message : 'Could not save the image.');
+    } finally {
+      setSavingGallery(false);
+    }
+  }
+
+  function handleDownload() {
+    const downloadImage =
+      activeSection === '05'
+        ? histogramImage
+        : activeSection === '06'
+          ? isPipeline
+            ? pipelineResult?.reconstructed ?? null
+            : colorModelImage
+          : processedImage;
+
+    if (!downloadImage) return;
+
+    const link = document.createElement('a');
+    link.href = downloadImage;
+
+    const baseName = fileName.replace(/\.[^.]+$/, '');
+
+    if (activeSection === '05') {
+      link.download =
+        `dejo-${baseName}-${activeTool}-histogram.png`;
+    } else if (isPipeline) {
+      link.download =
+        `dejo-${baseName}-reconstructed-rgb.png`;
+    } else if (activeSection === '06') {
+      link.download =
+        `dejo-${baseName}-${activeTool}.png`;
+    } else {
+      link.download = `dejo-${baseName}.png`;
+    }
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  function handleSelectSection(sectionId: string) {
+    const section = imageSections.find(
+      (item) => item.id === sectionId
+    );
+
+    imageVersionRef.current += 1;
+
+    setActiveSection(sectionId);
+    setProcessedImage(originalImage);
+    setActiveTool(section?.tools[0]?.id ?? '');
+
+    setViewMode('editor');
+    clearResults();
+  }
+
+  function handleSelectTool(toolId: string) {
+    imageVersionRef.current += 1;
+
+    setActiveTool(toolId);
+    if (activeSection === '07') setProcessedImage(originalImage);
+    setSectionsOpen(false);
+
+    setViewMode('editor');
+    clearResults();
+  }
+
+  function toggleTheme() {
+    setTheme((current) =>
+      current === 'light' ? 'dark' : 'light'
+    );
+  }
+
+  const canDownload =
+    activeSection === '05'
+      ? Boolean(histogramImage)
+      : activeSection === '06'
+        ? isPipeline
+          ? Boolean(pipelineResult?.reconstructed)
+          : Boolean(colorModelImage)
+        : Boolean(processedImage);
+
+  return (
+    <main className="dejo-editor">
+      {/* HEADER */}
+
+      <header className="studio-header">
+        <div className="studio-header-left">
+          <Link to="/" className="studio-logo">
+            Dejo
+          </Link>
+
+          <span className="studio-header-divider" />
+
+          <button
+            type="button"
+            className={`studio-menu-button ${
+              sectionsOpen ? 'is-active' : ''
+            }`}
+            onClick={() => setSectionsOpen((open) => !open)}
+            aria-expanded={sectionsOpen}
+            aria-controls="studio-sections-panel"
+          >
+            <span aria-hidden="true">&#9776;</span>
+            <span>Sections</span>
+          </button>
+
+          <span className="studio-header-title">
+            Image Editor
+          </span>
+        </div>
+
+        <div className="studio-header-actions">
+          <button
+            type="button"
+            className="studio-header-button studio-open-button"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Open Image
+          </button>
+
+          <button
+            type="button"
+            className="studio-header-button"
+            onClick={() => void handleSaveToGallery()}
+            disabled={!originalImage || !galleryProcessedImage || !galleryResultOperation || savingGallery}
+            title={!user ? 'Sign in to save to My Gallery' : 'Save both original and processed images'}
+          >
+            {savingGallery ? 'Saving...' : 'Save to My Gallery'}
+          </button>
+
+          <button
+            type="button"
+            className="studio-header-button"
+            onClick={handleDownload}
+            disabled={!canDownload}
+          >
+            Download
+          </button>
+
+          <button
+            type="button"
+            className="studio-icon-button"
+            onClick={toggleTheme}
+            aria-label="Toggle theme"
+          >
+            {theme === 'light' ? '\u263E' : '\u2600'}
+          </button>
+
+          <Link to="/" className="studio-exit-button">
+            Exit
+          </Link>
+        </div>
+      </header>
+
+      {/* SECTIONS BACKDROP */}
+
+      {sectionsOpen && (
+        <button
+          type="button"
+          className="studio-panel-backdrop"
+          aria-label="Close sections"
+          onClick={() => setSectionsOpen(false)}
+        />
+      )}
+
+      {/* SECTIONS PANEL */}
+
+      <aside
+        id="studio-sections-panel"
+        className={`studio-sections-panel ${
+          sectionsOpen ? 'is-open' : ''
+        }`}
+        aria-label="Image processing sections"
+        aria-hidden={!sectionsOpen}
+      >
+        <div className="studio-panel-heading">
+          <div>
+            <span className="studio-overline">
+              IMAGE TOOLS
+            </span>
+
+            <h2>Sections</h2>
+          </div>
+
+          <button
+            type="button"
+            className="studio-panel-close"
+            onClick={() => setSectionsOpen(false)}
+            aria-label="Close sections"
+          >
+            &times;
+          </button>
+        </div>
+
+        <div className="studio-sections-list">
+          {imageSections.map((section) => (
+            <div
+              key={section.id}
+              className="studio-section-group"
+            >
+              <button
+                type="button"
+                className={`studio-section-item ${
+                  activeSection === section.id
+                    ? 'is-selected'
+                    : ''
+                }`}
+                onClick={() => handleSelectSection(section.id)}
+              >
+                <span>{section.name}</span>
+
+                <span aria-hidden="true">
+                  {activeSection === section.id
+                    ? '\u2304'
+                    : '\u203A'}
+                </span>
+              </button>
+
+              {activeSection === section.id && (
+                <div className="studio-section-tools">
+                  {section.tools.length === 0 ? (
+                    <p className="studio-coming-soon">
+                      Tools will be added soon.
+                    </p>
+                  ) : (
+                    section.tools.map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        className={`studio-tool-item ${
+                          activeTool === tool.id
+                            ? 'is-selected'
+                            : ''
+                        }`}
+                        onClick={() => handleSelectTool(tool.id)}
+                      >
+                        {tool.name}
+
+                        {!tool.available && (
+                          <span className="studio-tool-pending">
+                            Soon
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      {/* BEFORE / AFTER VIEW */}
+
+      {viewMode === 'comparison' ? (
+        <section className="studio-compare-page">
+          <div className="studio-compare-heading">
+            <div>
+              <span className="studio-overline">
+                IMAGE COMPARISON
+              </span>
+
+              <h1>Before &amp; After</h1>
+
+              <p>
+                Compare the original image with your result.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              className="studio-secondary-button"
+              onClick={() => setViewMode('editor')}
+            >
+              Back to Editor
+            </button>
+          </div>
+
+          {originalImage && comparisonImage && (
+            <BeforeAfter
+              originalImage={originalImage}
+              processedImage={comparisonImage}
+            />
+          )}
+        </section>
+      ) : (
+        <section className="studio-body">
+          {/* WORKSPACE TITLE */}
+
+          <div className="studio-workspace-heading">
+            <div>
+              <span className="studio-overline">
+                {currentSection?.name ?? 'IMAGE EDITOR'}
+              </span>
+
+              <h1>
+                {currentTool?.name ?? 'Image Workspace'}
+              </h1>
+            </div>
+          </div>
+
+          {/* MAIN IMAGE PREVIEW */}
+          {/* Pipeline results replace the large preview. */}
+
+          {!(isPipeline && pipelineResult) && (
+            <div className="studio-image-stage">
+              {previewImage ? (
+                <img
+                  src={previewImage}
+                  alt="Image preview"
+                  className="studio-preview-image"
+                />
+              ) : (
+                <div className="studio-empty-state">
+                  <span
+                    className="studio-empty-icon"
+                    aria-hidden="true"
+                  >
+                    &#9633;
+                  </span>
+
+                  <h2>Your canvas is ready</h2>
+
+                  <p>Open an image to start editing.</p>
+
+                  <button
+                    type="button"
+                    className="studio-primary-button"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Choose Image
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* RGB RECONSTRUCTION PIPELINE */}
+
+          {isPipeline && pipelineResult && originalImage && (
+            <section
+              className="studio-result-panel"
+              aria-label="RGB Reconstruction Pipeline"
+            >
+              <span className="studio-overline">
+                SECTION 06 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â COLOR RECONSTRUCTION
+              </span>
+
+              <h2
+                style={{
+                  margin: '12px 0 8px',
+                  fontSize: '25px',
+                }}
+              >
+                RGB Reconstruction Pipeline
+              </h2>
+
+              <p
+                className="studio-result-note"
+                style={{ marginBottom: '25px' }}
+              >
+                Follow the complete color conversion process
+                using the instructor&apos;s RGB to CMYK
+                conversion and RGB reconstruction formulas.
+              </p>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns:
+                    'repeat(auto-fit, minmax(230px, 1fr))',
+                  gap: '18px',
+                  alignItems: 'stretch',
+                }}
+              >
+                {/* STEP 01 */}
+
+                <article style={pipelineCardStyle}>
+                  <span style={pipelineLabelStyle}>
+                    STEP 01 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â INPUT
+                  </span>
+
+                  <h3 style={pipelineTitleStyle}>
+                    Original RGB
+                  </h3>
+
+                  <img
+                    src={originalImage}
+                    alt="Step 1: Original RGB image"
+                    style={pipelineImageStyle}
+                  />
+
+                  <p style={pipelineDescriptionStyle}>
+                    The original image before conversion.
+                    RGB uses Red, Green, and Blue channels.
+                  </p>
+                </article>
+
+                {/* STEP 02 */}
+
+                <article style={pipelineCardStyle}>
+                  <span style={pipelineLabelStyle}>
+                    STEP 02 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â CONVERSION
+                  </span>
+
+                  <h3 style={pipelineTitleStyle}>
+                    CMYK Channels
+                  </h3>
+
+                  <img
+                    src={pipelineResult.cmyk}
+                    alt="Step 2: Cyan, Magenta, Yellow, and Black ink separations"
+                    style={pipelineImageStyle}
+                  />
+
+                  <p style={pipelineDescriptionStyle}>
+                    The RGB image is converted to CMYK,
+                    then separated into Cyan, Magenta,
+                    Yellow, and Black ink channels.
+                  </p>
+                </article>
+
+                {/* STEP 03 */}
+
+                <article style={pipelineCardStyle}>
+                  <span style={pipelineLabelStyle}>
+                    STEP 03 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â OUTPUT
+                  </span>
+
+                  <h3 style={pipelineTitleStyle}>
+                    Reconstructed RGB
+                  </h3>
+
+                  <img
+                    src={pipelineResult.reconstructed}
+                    alt="Step 3: RGB image reconstructed from CMYK"
+                    style={pipelineImageStyle}
+                  />
+
+                  <p style={pipelineDescriptionStyle}>
+                    The RGB image is reconstructed from
+                    CMYK using the instructor&apos;s formula.
+                    It should closely match the original.
+                  </p>
+                </article>
+              </div>
+
+              {/* PROCESS SUMMARY */}
+
+              <div
+                style={{
+                  marginTop: '22px',
+                  padding: '17px 20px',
+                  borderRadius: '12px',
+                  background: 'rgba(73, 107, 155, 0.09)',
+                  border: '1px solid rgba(73, 107, 155, 0.18)',
+                  textAlign: 'center',
+                }}
+              >
+                <strong
+                  style={{
+                    display: 'block',
+                    fontSize: '14px',
+                    letterSpacing: '0.4px',
+                  }}
+                >
+                  RGB ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ CMYK ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ RGB
+                </strong>
+
+                <p
+                  style={{
+                    margin: '8px 0 0',
+                    fontSize: '13px',
+                    lineHeight: 1.7,
+                  }}
+                >
+                  The final image is expected to look similar
+                  to the original because reconstruction
+                  restores the RGB values from CMYK.
+                </p>
+              </div>
+            </section>
+          )}
+
+          {/* SECTION 07 SETTINGS */}
+          {originalImage && activeSection === '07' && (
+            <section className="studio-tool-settings">
+              <div className="studio-settings-heading">
+                <span className="studio-overline">IMAGE QUANTIZATION</span>
+                <h3>{currentTool?.name}</h3>
+                <p>{currentTool?.description}</p>
+              </div>
+              <p className="studio-settings-note">
+                Uses NumPy linspace, digitize, and vectorize from Session 07.
+                Click Apply to compare the original and quantized images.
+              </p>
+            </section>
+          )}
+
+          {/* SECTION 04 SETTINGS */}
+
+          {originalImage && activeSection === '04' && (
+            <section className="studio-tool-settings">
+              <div className="studio-settings-heading">
+                <span className="studio-overline">
+                  TOOL SETTINGS
+                </span>
+
+                <h3>{currentTool?.name}</h3>
+                <p>{currentTool?.description}</p>
+              </div>
+
+              {activeTool === 'resize' && (
+                <div className="studio-settings-content">
+                  {originalDimensions && (
+                    <p className="studio-original-size">
+                      Original: {originalDimensions.width} ÃƒÆ’Ã¢â‚¬â€{' '}
+                      {originalDimensions.height} px
+                    </p>
+                  )}
+
+                  <div className="studio-settings-fields">
+                    <label>
+                      Width (px)
+
+                      <input
+                        type="number"
+                        min="1"
+                        max="10000"
+                        value={width}
+                        onChange={(event) =>
+                          setWidth(event.target.value)
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Height (px)
+
+                      <input
+                        type="number"
+                        min="1"
+                        max="10000"
+                        value={height}
+                        onChange={(event) =>
+                          setHeight(event.target.value)
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {activeTool === 'binary' && (
+                <div className="studio-settings-content">
+                  <div className="studio-settings-fields">
+                    <label>
+                      Threshold (0-255)
+
+                      <input
+                        type="number"
+                        min="0"
+                        max="255"
+                        value={threshold}
+                        onChange={(event) =>
+                          setThreshold(event.target.value)
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {activeTool === 'rotate' && (
+                <div className="studio-settings-content">
+                  <div className="studio-settings-fields">
+                    <label>
+                      Rotation
+
+                      <select
+                        value={rotation}
+                        onChange={(event) =>
+                          setRotation(
+                            event.target.value as RotationDirection
+                          )
+                        }
+                      >
+                        <option value="clockwise">
+                          90Ãƒâ€šÃ‚Â° Clockwise
+                        </option>
+
+                        <option value="180">
+                          180Ãƒâ€šÃ‚Â°
+                        </option>
+
+                        <option value="counterclockwise">
+                          90Ãƒâ€šÃ‚Â° Counterclockwise
+                        </option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {activeTool === 'pixel' && (
+                <div className="studio-settings-content">
+                  {originalDimensions && (
+                    <p className="studio-original-size">
+                      X: 0-{originalDimensions.width - 1}
+                      {' Ãƒâ€šÃ‚Â· '}
+                      Y: 0-{originalDimensions.height - 1}
+                    </p>
+                  )}
+
+                  <div className="studio-settings-fields">
+                    <label>
+                      X Coordinate
+
+                      <input
+                        type="number"
+                        min="0"
+                        value={pixelX}
+                        onChange={(event) =>
+                          setPixelX(event.target.value)
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Y Coordinate
+
+                      <input
+                        type="number"
+                        min="0"
+                        value={pixelY}
+                        onChange={(event) =>
+                          setPixelY(event.target.value)
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {activeTool === 'grayscale' && (
+                <p className="studio-settings-note">
+                  No additional settings required.
+                </p>
+              )}
+
+              {activeTool === 'properties' && (
+                <p className="studio-settings-note">
+                  Click Apply to inspect the original image.
+                </p>
+              )}
+
+              {activeTool === 'display' && (
+                <p className="studio-settings-note">
+                  Click Apply to display the original image.
+                </p>
+              )}
+            </section>
+          )}
+
+          {/* SECTION 05 SETTINGS */}
+
+          {originalImage && activeSection === '05' && (
+            <section className="studio-tool-settings">
+              <div className="studio-settings-heading">
+                <span className="studio-overline">
+                  IMAGE HISTOGRAM
+                </span>
+
+                <h3>{currentTool?.name}</h3>
+                <p>{currentTool?.description}</p>
+              </div>
+
+              <div className="studio-settings-content">
+                <p className="studio-settings-note">
+                  This tool analyzes pixel intensities
+                  without changing the original image.
+                  Click Apply to generate the result.
+                </p>
+              </div>
+            </section>
+          )}
+
+          {/* SECTION 06 SETTINGS */}
+
+          {activeSection === '06' &&
+            (originalImage || canConvertPixelWithoutImage) && (
+              <section className="studio-tool-settings">
+                <div className="studio-settings-heading">
+                  <span className="studio-overline">
+                    COLOR MODELS
+                  </span>
+
+                  <h3>{currentTool?.name}</h3>
+                  <p>{currentTool?.description}</p>
+                </div>
+
+                {activeTool === 'pixel_cmyk' ? (
+                  <div className="studio-settings-content">
+                    <div className="studio-settings-fields">
+                      <label>
+                        Red (0ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“255)
+
+                        <input
+                          type="number"
+                          min="0"
+                          max="255"
+                          value={rgbRed}
+                          onChange={(event) =>
+                            setRgbRed(event.target.value)
+                          }
+                        />
+                      </label>
+
+                      <label>
+                        Green (0ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“255)
+
+                        <input
+                          type="number"
+                          min="0"
+                          max="255"
+                          value={rgbGreen}
+                          onChange={(event) =>
+                            setRgbGreen(event.target.value)
+                          }
+                        />
+                      </label>
+
+                      <label>
+                        Blue (0ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“255)
+
+                        <input
+                          type="number"
+                          min="0"
+                          max="255"
+                          value={rgbBlue}
+                          onChange={(event) =>
+                            setRgbBlue(event.target.value)
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="studio-settings-note">
+                    {isPipeline
+                      ? 'Click Apply to display all three stages: Original RGB, CMYK Channels, and Reconstructed RGB.'
+                      : 'Click Apply to generate the color-model result using the Section 06 formulas.'}
+                  </p>
+                )}
+              </section>
+            )}
+
+          {/* SECTION 06: CMY / CMYK RESULTS */}
+
+          {colorModelImage &&
+            activeSection === '06' &&
+            !isPipeline && (
+              <section className="studio-result-panel">
+                <span className="studio-overline">
+                  SECTION 06 RESULT
+                </span>
+
+                <h3>{currentTool?.name}</h3>
+
+                <div
+                  style={{
+                    padding: '18px',
+                    border: '1px solid #A9C4E8',
+                    borderRadius: '10px',
+                    background: '#FFFFFF',
+                  }}
+                >
+                  <img
+                    src={colorModelImage}
+                    alt={`${currentTool?.name} result`}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      maxHeight: '520px',
+                      objectFit: 'contain',
+                    }}
+                  />
+                </div>
+
+                <p className="studio-result-note">
+                  {activeTool === 'cmyk'
+                    ? 'Four CMYK ink separations. Darker areas represent more ink.'
+                    : 'CMY negative generated using the instructorÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s Section 06 formulas.'}
+                </p>
+              </section>
+            )}
+
+          {/* SECTION 06: SINGLE PIXEL RESULT */}
+
+          {pixelCMYK &&
+            activeSection === '06' &&
+            activeTool === 'pixel_cmyk' && (
+              <section className="studio-result-panel">
+                <span className="studio-overline">
+                  SECTION 06 RESULT
+                </span>
+
+                <h3>Single-Pixel RGB to CMYK</h3>
+
+                <p className="studio-result-note">
+                  RGB ({pixelCMYK.rgb.r},{' '}
+                  {pixelCMYK.rgb.g},{' '}
+                  {pixelCMYK.rgb.b})
+                </p>
+
+                <div className="studio-result-grid">
+                  {(['c', 'm', 'y', 'k'] as const).map(
+                    (channel) => (
+                      <div key={channel}>
+                        <span>
+                          {(
+                            {
+                              c: 'Cyan',
+                              m: 'Magenta',
+                              y: 'Yellow',
+                              k: 'Black',
+                            } as const
+                          )[channel]}
+                        </span>
+
+                        <strong>
+                          {pixelCMYK.cmyk[channel].toFixed(4)}
+                        </strong>
+                      </div>
+                    )
+                  )}
+                </div>
+              </section>
+            )}
+
+          {/* SECTION 05: HISTOGRAM RESULT */}
+
+          {histogramImage && activeSection === '05' && (
+            <section className="studio-result-panel">
+              <span className="studio-overline">
+                SECTION 05 RESULT
+              </span>
+
+              <h3>{currentTool?.name}</h3>
+
+              <div
+                style={{
+                  padding: '18px',
+                  border: '1px solid #A9C4E8',
+                  borderRadius: '10px',
+                  background: '#FFFFFF',
+                }}
+              >
+                <img
+                  src={histogramImage}
+                  alt={`${currentTool?.name} result`}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    maxHeight: '520px',
+                    objectFit: 'contain',
+                  }}
+                />
+              </div>
+
+              <p className="studio-result-note">
+                Histogram generated from the original image
+                using the Section 05 algorithms.
+              </p>
+            </section>
+          )}
+
+          {/* SECTION 05: PIXEL COUNT VERIFICATION */}
+
+          {histogramVerification && activeSection === '05' && (
+            <section className="studio-result-panel">
+              <span className="studio-overline">
+                SECTION 05 VERIFICATION
+              </span>
+
+              <h3>Histogram Pixel Count</h3>
+
+              <div className="studio-result-grid">
+                <div>
+                  <span>Histogram Pixels</span>
+
+                  <strong>
+                    {histogramVerification.histogram_pixels}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Image Pixels</span>
+
+                  <strong>
+                    {histogramVerification.image_pixels}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Verification</span>
+
+                  <strong>
+                    {histogramVerification.match
+                      ? 'MATCH'
+                      : 'NOT MATCHED'}
+                  </strong>
+                </div>
+              </div>
+
+              <p className="studio-result-note">
+                The sum of histogram frequencies should
+                equal image height multiplied by image width.
+              </p>
+            </section>
+          )}
+
+          {/* SECTION 04: IMAGE PROPERTIES */}
+
+          {properties &&
+            activeTool === 'properties' &&
+            activeSection === '04' && (
+              <section className="studio-result-panel">
+                <span className="studio-overline">
+                  IMAGE INFORMATION
+                </span>
+
+                <h3>Image Properties</h3>
+
+                <div className="studio-result-grid">
+                  <div>
+                    <span>Shape</span>
+
+                    <strong>
+                      ({properties.shape.join(', ')})
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Width</span>
+                    <strong>{properties.width} px</strong>
+                  </div>
+
+                  <div>
+                    <span>Height</span>
+                    <strong>{properties.height} px</strong>
+                  </div>
+
+                  <div>
+                    <span>Channels</span>
+                    <strong>{properties.channels}</strong>
+                  </div>
+
+                  <div>
+                    <span>Data Type</span>
+                    <strong>{properties.dtype}</strong>
+                  </div>
+
+                  <div>
+                    <span>Total Values</span>
+                    <strong>{properties.size}</strong>
+                  </div>
+                </div>
+
+                <p className="studio-result-note">
+                  First pixel (0, 0):{' '}
+                  {properties.first_pixel.blue !== undefined
+                    ? `B: ${properties.first_pixel.blue}, G: ${properties.first_pixel.green}, R: ${properties.first_pixel.red}`
+                    : `Value: ${properties.first_pixel.value}`}
+                </p>
+              </section>
+            )}
+
+          {/* SECTION 04: PIXEL INFORMATION */}
+
+          {pixelInfo &&
+            activeTool === 'pixel' &&
+            activeSection === '04' && (
+              <section className="studio-result-panel">
+                <span className="studio-overline">
+                  PIXEL INFORMATION
+                </span>
+
+                <h3>
+                  Pixel ({pixelInfo.x}, {pixelInfo.y})
+                </h3>
+
+                <div className="studio-result-grid">
+                  {pixelInfo.blue !== undefined ? (
+                    <>
+                      <div>
+                        <span>Blue</span>
+                        <strong>{pixelInfo.blue}</strong>
+                      </div>
+
+                      <div>
+                        <span>Green</span>
+                        <strong>{pixelInfo.green}</strong>
+                      </div>
+
+                      <div>
+                        <span>Red</span>
+                        <strong>{pixelInfo.red}</strong>
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <span>Pixel Value</span>
+                      <strong>{pixelInfo.value}</strong>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+          {/* BOTTOM TOOLBAR */}
+
+          <div className="studio-bottom-bar">
+            <div className="studio-selected-tool">
+              <span className="studio-overline">
+                SELECTED TOOL
+              </span>
+
+              <strong>
+                {currentSection?.name} /{' '}
+                {currentTool?.name ?? 'No tool selected'}
+              </strong>
+
+              <p>
+                {currentTool?.description ??
+                  'Open Sections to choose an image tool.'}
+              </p>
+            </div>
+
+            <div className="studio-bottom-actions">
+              <button
+                type="button"
+                className="studio-secondary-button"
+                onClick={handleReset}
+                disabled={!originalImage}
+              >
+                Reset
+              </button>
+
+              <button
+                type="button"
+                className="studio-secondary-button"
+                onClick={handleRemoveImage}
+                disabled={!originalImage}
+              >
+                Remove Image
+              </button>
+
+              {((activeSection === '04' ||
+                activeSection === '07' ||
+                isSection06ImageTool) && Boolean(galleryResultOperation)) && (
+                <button
+                  type="button"
+                  className="studio-secondary-button"
+                  onClick={() => setViewMode('comparison')}
+                  disabled={
+                    !originalImage || !comparisonImage
+                  }
+                >
+                  Before / After
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="studio-primary-button"
+                onClick={handleApply}
+                disabled={
+                  (!originalImage &&
+                    !canConvertPixelWithoutImage) ||
+                  !currentTool?.available ||
+                  processing
+                }
+              >
+                {processing
+                  ? 'Processing...'
+                  : `Apply ${currentTool?.name ?? 'Tool'}`}
+              </button>
+            </div>
+          </div>
+
+          {galleryMessage && (
+            <p className="studio-error" role="status">{galleryMessage}</p>
+          )}
+
+          {error && (
+            <p className="studio-error" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={handleUpload}
+      />
+    </main>
+  );
+}
+
+export default Editor;
+
+========== frontend\src\tools\section04.ts ==========
+
+export type ImageTool = {
+  id: string;
+  name: string;
+  description: string;
+  available: boolean;
+};
+
+export const section04Tools: ImageTool[] = [
+  {
+    id: 'grayscale',
+    name: 'Grayscale',
+    description: 'Convert a color image to grayscale.',
+    available: true,
+  },
+  {
+    id: 'binary',
+    name: 'Binary Threshold',
+    description: 'Convert an image to black and white using a custom threshold.',
+    available: true,
+  },
+  {
+    id: 'resize',
+    name: 'Resize',
+    description: 'Resize an image using custom width and height.',
+    available: true,
+  },
+  {
+    id: 'rotate',
+    name: 'Rotate',
+    description: 'Rotate an image clockwise, counterclockwise, or 180 degrees.',
+    available: true,
+  },
+  {
+    id: 'properties',
+    name: 'Image Properties',
+    description: 'View image dimensions, channels, shape, and data type.',
+    available: true,
+  },
+  {
+    id: 'pixel',
+    name: 'Pixel Information',
+    description: 'Inspect the BGR values of a selected pixel.',
+    available: true,
+  },
+];
+
+========== frontend\src\tools\registry.ts ==========
+
+import { section04Tools, type ImageTool } from './section04';
+import { section05Tools } from './section05';
+import { section06Tools } from './section06';
+import { section07Tools } from './section07';
+
+export type ImageSection = {
+  id: string;
+  name: string;
+  tools: ImageTool[];
+};
+
+export const imageSections: ImageSection[] = [
+  {
+    id: '04',
+    name: 'Section 04',
+    tools: section04Tools,
+  },
+  {
+    id: '05',
+    name: 'Section 05',
+    tools: section05Tools,
+  },
+  {
+    id: '06',
+    name: 'Section 06',
+    tools: section06Tools,
+  },
+  { id: '07', name: 'Section 07', tools: section07Tools },
+  ...Array.from({ length: 5 }, (_, index) => {
+    const number = String(index + 8).padStart(2, '0');
+
+    return {
+      id: number,
+      name: `Section ${number}`,
+      tools: [],
+    };
+  }),
+];
+
+========== frontend\src\styles\editor.css ==========
+
+/* =========================================
+   DEJO EDITOR — MIDNIGHT BLUE
+   ========================================= */
+
+.dejo-editor {
+  --studio-bg: #f4f7fb;
+  --studio-surface: #ffffff;
+  --studio-surface-soft: #edf2f8;
+  --studio-text: #23354d;
+  --studio-muted: #718096;
+  --studio-border: #dce5ef;
+  --studio-accent: #496b9b;
+  --studio-accent-hover: #3b5b86;
+  --studio-stage: #e9eff6;
+  --studio-button-text: #ffffff;
+
+  min-height: 100vh;
+  background: var(--studio-bg);
+  color: var(--studio-text);
+  font-family: 'Inter', sans-serif;
+}
+
+:root[data-theme='dark'] .dejo-editor {
+  --studio-bg: #141b27;
+  --studio-surface: #1b2533;
+  --studio-surface-soft: #233145;
+  --studio-text: #f4f7fb;
+  --studio-muted: #a9b8cb;
+  --studio-border: #334357;
+  --studio-accent: #a9c4e8;
+  --studio-accent-hover: #c0d5f0;
+  --studio-stage: #111925;
+  --studio-button-text: #141b27;
+}
+
+.dejo-editor *,
+.dejo-editor *::before,
+.dejo-editor *::after {
+  box-sizing: border-box;
+}
+
+.dejo-editor button,
+.dejo-editor input,
+.dejo-editor select {
+  font-family: inherit;
+}
+
+.dejo-editor button {
+  cursor: pointer;
+}
+
+/* =========================================
+   HEADER
+   ========================================= */
+
+.studio-header {
+  position: relative;
+  z-index: 30;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+
+  min-height: 78px;
+  padding: 12px clamp(20px, 4vw, 60px);
+
+  background: var(--studio-surface);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.studio-header-left,
+.studio-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.studio-logo {
+  color: var(--studio-accent);
+  font-family: 'Playfair Display', serif;
+  font-size: 29px;
+  font-weight: 600;
+  letter-spacing: -1px;
+  text-decoration: none;
+}
+
+.studio-header-divider {
+  width: 1px;
+  height: 28px;
+  background: var(--studio-border);
+}
+
+.studio-header-title {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.studio-menu-button,
+.studio-header-button,
+.studio-icon-button,
+.studio-exit-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+
+  min-height: 40px;
+  padding: 10px 14px;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 9px;
+
+  background: var(--studio-surface);
+  color: var(--studio-text);
+
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.studio-menu-button:hover,
+.studio-menu-button.is-active,
+.studio-header-button:hover,
+.studio-icon-button:hover,
+.studio-exit-button:hover {
+  background: var(--studio-surface-soft);
+}
+
+.studio-open-button {
+  background: var(--studio-accent);
+  border-color: var(--studio-accent);
+  color: var(--studio-button-text);
+}
+
+.studio-open-button:hover {
+  background: var(--studio-accent-hover);
+}
+
+.studio-icon-button {
+  width: 42px;
+  padding: 0;
+  font-size: 19px;
+}
+
+.dejo-editor button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* =========================================
+   WORKSPACE
+   ========================================= */
+
+.studio-body,
+.studio-compare-page {
+  width: min(100% - 64px, 1500px);
+  margin: 0 auto;
+  padding: 28px 0 40px;
+}
+
+.studio-workspace-heading,
+.studio-compare-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px;
+
+  margin-bottom: 20px;
+}
+
+.studio-overline {
+  display: block;
+
+  color: var(--studio-accent);
+
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+}
+
+.studio-workspace-heading h1,
+.studio-compare-heading h1 {
+  margin: 8px 0 0;
+
+  font-size: clamp(22px, 2.5vw, 30px);
+  font-weight: 600;
+  letter-spacing: -0.8px;
+}
+
+.studio-file-name {
+  max-width: 40%;
+  overflow: hidden;
+
+  color: var(--studio-muted);
+  font-size: 12px;
+
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* =========================================
+   IMAGE PREVIEW
+   ========================================= */
+
+.studio-image-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 100%;
+  height: clamp(360px, 65vh, 720px);
+  min-width: 0;
+
+  padding: 24px;
+  overflow: hidden;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+
+  background: var(--studio-stage);
+}
+
+.studio-preview-image {
+  display: block;
+
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+
+  object-fit: contain;
+  object-position: center;
+}
+
+.studio-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+
+  text-align: center;
+}
+
+.studio-empty-icon {
+  color: var(--studio-accent);
+  font-size: 40px;
+}
+
+.studio-empty-state h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.studio-empty-state p {
+  margin: 0 0 10px;
+  color: var(--studio-muted);
+  font-size: 13px;
+}
+
+/* =========================================
+   TOOL SETTINGS
+   ========================================= */
+
+.studio-tool-settings {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(300px, 1fr);
+  align-items: center;
+  gap: 32px;
+
+  width: 100%;
+  margin-top: 18px;
+  padding: 26px 30px;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+
+  background: var(--studio-surface);
+}
+
+.studio-settings-heading {
+  min-width: 0;
+}
+
+.studio-settings-heading h3 {
+  margin: 8px 0;
+
+  color: var(--studio-text);
+
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.studio-settings-heading p {
+  margin: 0;
+
+  color: var(--studio-muted);
+
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.studio-settings-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  min-width: 0;
+}
+
+.studio-original-size {
+  margin: 0;
+
+  color: var(--studio-muted);
+
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.studio-settings-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+
+  width: 100%;
+}
+
+.studio-settings-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+
+  min-width: 0;
+
+  color: var(--studio-text);
+
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.studio-settings-fields input,
+.studio-settings-fields select {
+  display: block;
+
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+
+  padding: 0 14px;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 8px;
+
+  background: var(--studio-bg);
+  color: var(--studio-text);
+
+  font-size: 14px;
+  outline: none;
+
+  transition: border-color 0.2s ease;
+}
+
+.studio-settings-fields input:focus,
+.studio-settings-fields select:focus {
+  border-color: var(--studio-accent);
+}
+
+.studio-settings-note {
+  margin: 0;
+
+  color: var(--studio-muted);
+
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* =========================================
+   RESULT PANELS
+   ========================================= */
+
+.studio-result-panel {
+  margin-top: 18px;
+  padding: 26px 30px;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+
+  background: var(--studio-surface);
+}
+
+.studio-result-panel h3 {
+  margin: 8px 0 22px;
+
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.studio-result-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.studio-result-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  min-width: 0;
+  padding: 18px;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 9px;
+
+  background: var(--studio-surface-soft);
+}
+
+.studio-result-grid span {
+  color: var(--studio-muted);
+  font-size: 12px;
+}
+
+.studio-result-grid strong {
+  color: var(--studio-text);
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.studio-result-note {
+  margin: 20px 0 0;
+
+  color: var(--studio-muted);
+  font-size: 13px;
+}
+
+/* =========================================
+   BOTTOM TOOLBAR
+   ========================================= */
+
+.studio-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+
+  margin-top: 18px;
+  padding: 20px 24px;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+
+  background: var(--studio-surface);
+}
+
+.studio-selected-tool {
+  min-width: 0;
+}
+
+.studio-selected-tool strong {
+  display: block;
+  margin-top: 7px;
+  font-size: 14px;
+}
+
+.studio-selected-tool p {
+  margin: 7px 0 0;
+
+  color: var(--studio-muted);
+
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.studio-bottom-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.studio-primary-button,
+.studio-secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  min-height: 42px;
+  padding: 11px 17px;
+
+  border-radius: 9px;
+
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.studio-primary-button {
+  border: 1px solid var(--studio-accent);
+  background: var(--studio-accent);
+  color: var(--studio-button-text);
+}
+
+.studio-primary-button:hover:not(:disabled) {
+  background: var(--studio-accent-hover);
+}
+
+.studio-secondary-button {
+  border: 1px solid var(--studio-border);
+  background: var(--studio-surface);
+  color: var(--studio-text);
+}
+
+.studio-secondary-button:hover:not(:disabled) {
+  background: var(--studio-surface-soft);
+}
+
+.studio-error {
+  margin-top: 14px;
+  padding: 12px 16px;
+
+  border: 1px solid #c96d6d;
+  border-radius: 9px;
+
+  color: #c96d6d;
+  font-size: 13px;
+}
+
+/* =========================================
+   SECTIONS DRAWER — LEFT SIDE
+   ========================================= */
+
+.studio-panel-backdrop {
+  position: fixed;
+  z-index: 39;
+
+  inset: 78px 0 0;
+
+  width: 100%;
+  border: 0;
+
+  background: rgba(9, 17, 29, 0.25);
+}
+
+.studio-sections-panel {
+  position: fixed;
+  z-index: 40;
+
+  top: 78px;
+  left: 0;
+  bottom: 0;
+
+  width: min(360px, 100%);
+  padding: 26px;
+
+  overflow-y: auto;
+
+  border-right: 1px solid var(--studio-border);
+
+  background: var(--studio-surface);
+
+  box-shadow: 15px 0 35px rgba(0, 0, 0, 0.08);
+
+  transform: translateX(-100%);
+  visibility: hidden;
+
+  transition:
+    transform 0.25s ease,
+    visibility 0.25s ease;
+}
+
+.studio-sections-panel.is-open {
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.studio-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 15px;
+
+  margin-bottom: 28px;
+}
+
+.studio-panel-heading h2 {
+  margin: 8px 0 0;
+  font-size: 23px;
+}
+
+.studio-panel-close {
+  width: 36px;
+  height: 36px;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 8px;
+
+  background: var(--studio-surface);
+  color: var(--studio-text);
+
+  font-size: 22px;
+}
+
+.studio-sections-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.studio-section-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+
+  border: 1px solid transparent;
+  border-radius: 8px;
+
+  background: transparent;
+  color: var(--studio-text);
+
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.studio-section-item:hover,
+.studio-section-item.is-selected {
+  background: var(--studio-surface-soft);
+}
+
+.studio-section-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  margin: 7px 0 15px 15px;
+  padding-left: 12px;
+
+  border-left: 1px solid var(--studio-border);
+}
+
+.studio-tool-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 12px;
+
+  border: 0;
+  border-radius: 8px;
+
+  background: transparent;
+  color: var(--studio-text);
+
+  font-size: 12px;
+  text-align: left;
+}
+
+.studio-tool-item:hover {
+  background: var(--studio-surface-soft);
+}
+
+.studio-tool-item.is-selected {
+  background: var(--studio-accent);
+  color: var(--studio-button-text);
+}
+
+.studio-tool-pending {
+  color: var(--studio-muted);
+  font-size: 10px;
+}
+
+.studio-coming-soon {
+  padding: 12px;
+  color: var(--studio-muted);
+  font-size: 12px;
+}
+
+/* =========================================
+   BEFORE / AFTER
+   ========================================= */
+
+.studio-compare-heading p {
+  margin: 9px 0 0;
+  color: var(--studio-muted);
+  font-size: 13px;
+}
+
+.studio-compare-page .before-after-container {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+
+  width: 100%;
+  min-width: 0;
+}
+
+.studio-compare-page .comparison-panel {
+  display: flex;
+  flex-direction: column;
+
+  min-width: 0;
+  padding: 16px;
+
+  overflow: hidden;
+
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+
+  background: var(--studio-surface);
+}
+
+.studio-compare-page .comparison-label {
+  margin-bottom: 14px;
+
+  color: var(--studio-accent);
+
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.3px;
+}
+
+.studio-compare-page .comparison-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 100%;
+  min-width: 0;
+  height: min(65vh, 620px);
+
+  overflow: hidden;
+
+  border-radius: 6px;
+  background: var(--studio-stage);
+}
+
+.studio-compare-page .comparison-image img {
+  display: block;
+
+  width: 100%;
+  height: 100%;
+
+  max-width: 100%;
+  max-height: 100%;
+
+  object-fit: contain;
+  object-position: center;
+}
+
+/* =========================================
+   TABLET
+   ========================================= */
+
+@media (max-width: 900px) {
+  .studio-header {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .studio-header-left,
+  .studio-header-actions {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .studio-body,
+  .studio-compare-page {
+    width: calc(100% - 36px);
+  }
+
+  .studio-tool-settings {
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+
+  .studio-bottom-bar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .studio-bottom-actions {
+    justify-content: flex-start;
+  }
+
+  .studio-sections-panel {
+    top: 0;
+  }
+
+  .studio-panel-backdrop {
+    inset: 0;
+  }
+}
+
+/* =========================================
+   MOBILE
+   ========================================= */
+
+@media (max-width: 600px) {
+  .studio-header {
+    padding: 12px 16px;
+  }
+
+  .studio-logo {
+    font-size: 25px;
+  }
+
+  .studio-header-title,
+  .studio-header-divider {
+    display: none;
+  }
+
+  .studio-body,
+  .studio-compare-page {
+    width: calc(100% - 24px);
+    padding-top: 20px;
+  }
+
+  .studio-image-stage {
+    height: 52vh;
+    min-height: 280px;
+    padding: 12px;
+  }
+
+  .studio-tool-settings {
+    padding: 20px;
+    gap: 20px;
+  }
+
+  .studio-settings-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .studio-result-panel {
+    padding: 20px;
+  }
+
+  .studio-result-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .studio-bottom-bar {
+    padding: 16px;
+  }
+
+  .studio-bottom-actions {
+    width: 100%;
+  }
+
+  .studio-bottom-actions button {
+    flex: 1 1 auto;
+  }
+
+  .studio-compare-page .before-after-container {
+    grid-template-columns: 1fr;
+  }
+
+  .studio-compare-page .comparison-image {
+    height: 42vh;
+    min-height: 260px;
+  }
+}

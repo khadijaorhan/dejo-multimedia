@@ -1,0 +1,129 @@
+.community-page{min-height:calc(100vh - 80px);background:var(--background,#F4F7FB);color:var(--text,#141B27);padding:48px 20px 90px}.community-shell{max-width:1050px;margin:auto}.community-heading{text-align:center;margin:0 auto 40px}.community-heading span{font-size:11px;letter-spacing:2px;color:#496B9B;font-weight:800}.community-heading h1{font-family:Georgia,serif;font-size:44px;margin:12px 0}.community-heading p,.community-author small,.profile-email{color:var(--muted,#65748A)}.community-feed{max-width:600px;margin:auto;display:grid;gap:28px}.community-post{border:1px solid var(--border,#dce4ee);background:var(--surface,#fff);border-radius:14px;overflow:hidden}.community-author{display:flex;align-items:center;gap:12px;padding:15px 18px}.community-avatar,.profile-avatar{display:grid;place-items:center;background:#496B9B;color:white;border-radius:50%;font-weight:700}.community-avatar{width:40px;height:40px}.community-author small{display:block;font-size:12px;margin-top:4px}.community-photo{display:block;width:100%;height:450px;object-fit:contain;background:rgba(169,196,232,.13)}.community-post-actions{display:flex;gap:18px;padding:15px 18px}.community-post-actions button{border:0;background:none;color:var(--text,#141B27);font-size:15px;cursor:pointer}.community-post-actions .is-liked{color:#cf3f61}.community-caption{padding:0 18px 20px}.community-empty{text-align:center;border:1px dashed #A9C4E8;padding:50px 20px;border-radius:15px}.community-empty a{color:#496B9B}.community-error{color:#b93e50;padding:12px}.community-overlay{position:fixed;inset:0;background:rgba(8,13,22,.8);z-index:1100;display:grid;place-items:center;padding:20px}.community-dialog{width:min(100%,1000px);background:var(--surface,#fff);border-radius:15px;padding:24px;max-height:92vh;overflow:auto}.community-dialog header{display:flex;justify-content:space-between;align-items:center}.community-dialog header button{font-size:27px;background:none;border:0;color:inherit;cursor:pointer}.community-compare{display:grid;grid-template-columns:1fr 1fr;gap:16px}.community-compare figure{margin:0}.community-compare figcaption{margin:12px 0;color:#496B9B;font-weight:700}.community-compare img{width:100%;height:360px;object-fit:contain}.profile-shell{max-width:970px}.profile-top{display:flex;align-items:center;gap:65px;padding:32px 25px 55px;border-bottom:1px solid var(--border,#dce4ee)}.profile-avatar{width:160px;height:160px;flex-shrink:0;font-size:68px}.profile-information{flex:1;min-width:0}.profile-name-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.profile-name-row h1{font-size:26px;font-weight:500;margin-right:20px;overflow-wrap:anywhere}.profile-action{padding:9px 15px;border:1px solid #A9C4E8;border-radius:8px;color:var(--text,#141B27);background:var(--surface,#fff);text-decoration:none;font-size:13px;cursor:pointer}.profile-stats{display:flex;gap:45px;margin:20px 0 25px}.profile-stats div{display:flex;gap:7px;align-items:center}.profile-stats strong{font-size:20px}.profile-stats span{font-size:14px}.profile-fullname{font-size:15px}.profile-section-title{text-align:center;letter-spacing:2px;font-size:12px;font-weight:800;margin:26px 0}.profile-post-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.profile-post-grid a{position:relative;aspect-ratio:1;background:rgba(169,196,232,.15)}.profile-post-grid img{width:100%;height:100%;object-fit:cover}.profile-post-grid span{position:absolute;bottom:12px;right:12px;color:#fff;text-shadow:0 1px 5px #000;font-weight:700}.profile-activity{margin-top:45px;border-top:1px solid var(--border,#dce4ee);padding-top:25px}.profile-activity h2{font-size:22px}.profile-activity p{color:var(--muted,#65748A)}.profile-activity div{display:flex;flex-wrap:wrap;gap:10px}.profile-activity span{padding:10px 14px;background:var(--surface,#fff);border:1px solid #A9C4E8;border-radius:9px;font-size:13px}@media(max-width:650px){.profile-top{gap:18px;padding:15px 0 35px;align-items:flex-start}.profile-avatar{width:80px;height:80px;font-size:36px}.profile-name-row h1{font-size:19px;width:100%;margin:0}.profile-stats{gap:12px;flex-wrap:wrap}.profile-stats div{display:block;text-align:center}.profile-stats span{display:block;font-size:11px}.community-photo{height:310px}.community-compare{grid-template-columns:1fr}.community-compare img{height:240px}}
+
+/* ==========================================
+   DEJO - EDIT PROFILE
+   ========================================== */
+
+.profile-avatar-large {
+  overflow: hidden;
+  border: 4px solid #a9c4e8;
+}
+
+.profile-avatar-large img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.profile-bio {
+  max-width: 480px;
+  margin: 10px 0;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #141b27;
+}
+
+.profile-success {
+  padding: 14px 18px;
+  margin: 22px 0;
+  border-radius: 10px;
+  background: #e5f3eb;
+  color: #216c43;
+}
+
+.profile-edit-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 30px;
+  box-sizing: border-box;
+}
+
+.profile-edit-dialog h2 {
+  margin: 0;
+  font-size: 24px;
+  color: #141b27;
+}
+
+.profile-edit-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 19px;
+  margin-top: 25px;
+}
+
+.profile-edit-form label {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #141b27;
+}
+
+.profile-edit-form input,
+.profile-edit-form textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid #a9c4e8;
+  border-radius: 9px;
+  background: #f4f7fb;
+  color: #141b27;
+  font: inherit;
+}
+
+.profile-edit-form input:focus,
+.profile-edit-form textarea:focus {
+  outline: none;
+  border-color: #496b9b;
+  box-shadow: 0 0 0 3px rgba(73, 107, 155, 0.12);
+}
+
+.profile-edit-form small {
+  color: #65748a;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.profile-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.profile-save-button {
+  padding: 11px 20px;
+  border: 0;
+  border-radius: 9px;
+  background: #496b9b;
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.profile-save-button:hover {
+  background: #36557f;
+}
+
+.profile-save-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 650px) {
+  .profile-edit-dialog {
+    padding: 20px;
+  }
+
+  .profile-form-actions {
+    flex-wrap: wrap;
+  }
+}
+

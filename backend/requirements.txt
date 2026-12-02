@@ -1,0 +1,10 @@
+﻿fastapi
+uvicorn[standard]
+python-multipart
+opencv-python
+numpy
+matplotlib
+PyJWT
+pwdlib[argon2]
+pydantic[email]
+PyWavelets

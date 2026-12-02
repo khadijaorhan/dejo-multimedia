@@ -1,0 +1,3633 @@
+﻿
+========== backend\main.py ==========
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from api.processing import router as processing_router
+from api.quantization import router as quantization_router
+from api.histogram import router as histogram_router
+from api.color_models import router as color_models_router
+from api.auth import router as auth_router
+from api.my_gallery import router as gallery_router, initialize_gallery_database
+from api.community import router as community_router
+from auth.database import initialize_database
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    initialize_database()
+    initialize_gallery_database()
+    yield
+
+
+app = FastAPI(title='Dejo Image Processing API', version='1.0.0', lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r'http://(localhost|127\.0\.0\.1):517[0-9]',
+    allow_credentials=True,
+    allow_methods=['*'],
+    allow_headers=['*'],
+)
+app.include_router(processing_router)
+app.include_router(quantization_router)
+app.include_router(histogram_router)
+app.include_router(color_models_router)
+app.include_router(auth_router)
+app.include_router(gallery_router)
+app.include_router(community_router)
+
+
+@app.get('/')
+def home():
+    return {'message': 'Dejo API is running'}
+
+========== backend\requirements.txt ==========
+
+fastapi
+uvicorn[standard]
+python-multipart
+opencv-python
+numpy
+matplotlib
+PyJWT
+pwdlib[argon2]
+pydantic[email]
+
+========== frontend\src\pages\Editor.tsx ==========
+
+import { processQuantization } from '../services/quantizationApi';
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent, CSSProperties } from 'react';
+import { Link } from 'react-router-dom';
+
+import BeforeAfter from '../components/BeforeAfter';
+import { useAuth } from '../context/AuthContext';
+import { saveGalleryItem } from '../services/myGalleryApi';
+import { imageSections } from '../tools/registry';
+
+import {
+  processGrayscale,
+  processBinary,
+  processResize,
+  processRotate,
+  processDisplay,
+  getImageProperties,
+  getPixelInformation,
+  type ImageProperties,
+  type PixelInformation,
+  type RotationDirection,
+} from '../services/api';
+
+import {
+  generateHistogram,
+  generateInteractiveMask,
+  type MaskRegion,
+  verifyHistogramPixels,
+  type HistogramOperation,
+  type HistogramVerification,
+} from '../services/histogramApi';
+
+import {
+  processColorModel,
+  convertPixelToCMYK,
+  type ColorModelOperation,
+  type PixelCMYKResult,
+} from '../services/colorModelsApi';
+
+import '../styles/editor.css';
+import { completeHistogram, completeColor, completeQuantization, quantizationInfo, reconstructionAccuracy } from '../services/analysisTools';
+
+type ViewMode = 'editor' | 'comparison';
+type Theme = 'light' | 'dark';
+
+type Dimensions = {
+  width: number;
+  height: number;
+};
+
+type PipelineResult = {
+  cmyk: string;
+  reconstructed: string;
+};
+
+function getInitialTheme(): Theme {
+  return localStorage.getItem('dejo-theme') === 'dark'
+    ? 'dark'
+    : 'light';
+}
+
+const pipelineCardStyle: CSSProperties = {
+  minWidth: 0,
+  padding: '18px',
+  border: '1px solid #A9C4E8',
+  borderRadius: '14px',
+  background: '#F4F7FB',
+  color: '#141B27',
+  boxShadow: '0 8px 24px rgba(20, 27, 39, 0.06)',
+};
+
+const pipelineImageStyle: CSSProperties = {
+  display: 'block',
+  width: '100%',
+  height: '230px',
+  objectFit: 'contain',
+  background: '#FFFFFF',
+  borderRadius: '9px',
+};
+
+const pipelineLabelStyle: CSSProperties = {
+  display: 'block',
+  color: '#496B9B',
+  fontSize: '12px',
+  fontWeight: 700,
+  letterSpacing: '1.5px',
+  marginBottom: '9px',
+};
+
+const pipelineTitleStyle: CSSProperties = {
+  margin: '0 0 15px',
+  fontSize: '18px',
+  fontWeight: 700,
+};
+
+const pipelineDescriptionStyle: CSSProperties = {
+  margin: '13px 0 0',
+  color: '#53647B',
+  fontSize: '13px',
+  lineHeight: 1.7,
+};
+
+function Editor() {
+  const { user, token } = useAuth();
+  const [savingGallery, setSavingGallery] = useState(false);
+  const [galleryMessage, setGalleryMessage] = useState('');
+  const [galleryResultOperation, setGalleryResultOperation] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const processingRef = useRef(false);
+  const imageVersionRef = useRef(0);
+
+  const generatedUrlsRef = useRef<Set<string>>(new Set());
+
+  const [originalImage, setOriginalImage] = useState<string | null>(
+    () => sessionStorage.getItem('dejo-selected-image')
+  );
+
+  const [processedImage, setProcessedImage] = useState<string | null>(
+    () => sessionStorage.getItem('dejo-selected-image')
+  );
+
+  const [fileName, setFileName] = useState('image');
+
+  const [viewMode, setViewMode] = useState<ViewMode>('editor');
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState('04');
+  const [activeTool, setActiveTool] = useState('grayscale');
+
+  const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState('');
+
+  const [width, setWidth] = useState('300');
+  const [height, setHeight] = useState('300');
+  const [mask, setMask] = useState<MaskRegion | null>(null);
+  const maskStart = useRef<{x:number;y:number} | null>(null);
+  const [analysisNote, setAnalysisNote] = useState('');
+  const [threshold, setThreshold] = useState('127');
+
+  const [rotation, setRotation] =
+    useState<RotationDirection>('clockwise');
+
+  const [pixelX, setPixelX] = useState('0');
+  const [pixelY, setPixelY] = useState('0');
+
+  const [originalDimensions, setOriginalDimensions] =
+    useState<Dimensions | null>(null);
+
+  const [properties, setProperties] =
+    useState<ImageProperties | null>(null);
+
+  const [pixelInfo, setPixelInfo] =
+    useState<PixelInformation | null>(null);
+
+  const [histogramImage, setHistogramImage] =
+    useState<string | null>(null);
+
+  const [histogramVerification, setHistogramVerification] =
+    useState<HistogramVerification | null>(null);
+
+  const [colorModelImage, setColorModelImage] =
+    useState<string | null>(null);
+
+  const [pixelCMYK, setPixelCMYK] =
+    useState<PixelCMYKResult | null>(null);
+
+  const [pipelineResult, setPipelineResult] =
+    useState<PipelineResult | null>(null);
+
+  const [rgbRed, setRgbRed] = useState('255');
+  const [rgbGreen, setRgbGreen] = useState('0');
+  const [rgbBlue, setRgbBlue] = useState('0');
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('dejo-theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!originalImage) {
+      setOriginalDimensions(null);
+      return;
+    }
+
+    let cancelled = false;
+    const image = new Image();
+
+    image.onload = () => {
+      if (cancelled) return;
+
+      const dimensions = {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      };
+
+      setOriginalDimensions(dimensions);
+      setWidth(String(dimensions.width));
+      setHeight(String(dimensions.height));
+    };
+
+    image.onerror = () => {
+      if (!cancelled) {
+        setOriginalDimensions(null);
+      }
+    };
+
+    image.src = originalImage;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [originalImage]);
+
+  useEffect(() => {
+    const urls = generatedUrlsRef.current;
+
+    return () => {
+      urls.forEach((url) => {
+        URL.revokeObjectURL(url);
+      });
+
+      urls.clear();
+    };
+  }, []);
+
+  const currentSection = imageSections.find(
+    (section) => section.id === activeSection
+  );
+
+  const currentTool = currentSection?.tools.find(
+    (tool) => tool.id === activeTool
+  );
+
+  const isPipeline =
+    activeSection === '06' && activeTool === 'reconstruct';
+
+  const isSection06ImageTool =
+    activeSection === '06' &&
+    (activeTool === 'cmy' || activeTool === 'cmy_split' || activeTool === 'cmy_merge' || activeTool === 'cmyk' || activeTool === 'reconstruct');
+
+  const canConvertPixelWithoutImage =
+    activeSection === '06' && activeTool === 'pixel_cmyk';
+
+  const comparisonImage =
+    activeSection === '06'
+      ? isPipeline
+        ? pipelineResult?.reconstructed ?? null
+        : colorModelImage
+      : processedImage;
+
+  const previewImage =
+    activeSection === '05'
+      ? originalImage
+      : activeSection === '06'
+        ? (activeTool === 'cmy' || activeTool === 'cmy_split' || activeTool === 'cmy_merge' || activeTool === 'cmyk')
+          ? colorModelImage ?? originalImage
+          : originalImage
+        : processedImage;
+
+  function rememberGeneratedUrl(url: string) {
+    if (url.startsWith('blob:')) {
+      generatedUrlsRef.current.add(url);
+    }
+  }
+
+  function clearHistogram() {
+    setHistogramImage(null);
+    setHistogramVerification(null);
+  }
+
+  function clearColorModels() {
+    setColorModelImage(null);
+    setPixelCMYK(null);
+    setPipelineResult(null);
+  }
+
+  function clearResults() {
+    setAnalysisNote('');
+    setGalleryMessage('');
+    setGalleryResultOperation('');
+    setProperties(null);
+    setPixelInfo(null);
+
+    clearHistogram();
+    clearColorModels();
+
+    setError('');
+  }
+
+  function handleUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setError('Please upload a valid image.');
+      event.target.value = '';
+      return;
+    }
+
+    imageVersionRef.current += 1;
+    const imageVersion = imageVersionRef.current;
+
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      if (imageVersion !== imageVersionRef.current) return;
+      if (typeof reader.result !== 'string') return;
+
+      setMask(null);
+      setOriginalImage(reader.result);
+      setProcessedImage(reader.result);
+      setFileName(file.name);
+
+      setViewMode('editor');
+      setThreshold('127');
+      setPixelX('0');
+      setPixelY('0');
+
+      clearResults();
+
+      sessionStorage.setItem(
+        'dejo-selected-image',
+        reader.result
+      );
+    };
+
+    reader.onerror = () => {
+      if (imageVersion === imageVersionRef.current) {
+        setError('Could not open this image.');
+      }
+    };
+
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  }
+
+  async function handleApply() {
+    if (
+      (!originalImage && !canConvertPixelWithoutImage) ||
+      !currentTool?.available ||
+      processingRef.current
+    ) {
+      return;
+    }
+
+    const selectedWidth = Number(width);
+    const selectedHeight = Number(height);
+    const selectedThreshold = Number(threshold);
+    const selectedX = Number(pixelX);
+    const selectedY = Number(pixelY);
+
+    if (activeSection === '04' && activeTool === 'resize') {
+      if (
+        width.trim() === '' ||
+        height.trim() === '' ||
+        !Number.isInteger(selectedWidth) ||
+        !Number.isInteger(selectedHeight) ||
+        selectedWidth < 1 ||
+        selectedHeight < 1 ||
+        selectedWidth > 10000 ||
+        selectedHeight > 10000 ||
+        selectedWidth * selectedHeight > 25000000
+      ) {
+        setError(
+          'Enter valid dimensions (1-10000 px, maximum 25 million pixels).'
+        );
+        return;
+      }
+    }
+
+    if (activeSection === '04' && activeTool === 'binary') {
+      if (
+        threshold.trim() === '' ||
+        !Number.isInteger(selectedThreshold) ||
+        selectedThreshold < 0 ||
+        selectedThreshold > 255
+      ) {
+        setError('Threshold must be between 0 and 255.');
+        return;
+      }
+    }
+
+    if (activeSection === '04' && activeTool === 'pixel') {
+      if (
+        pixelX.trim() === '' ||
+        pixelY.trim() === '' ||
+        !Number.isInteger(selectedX) ||
+        !Number.isInteger(selectedY) ||
+        selectedX < 0 ||
+        selectedY < 0 ||
+        !originalDimensions ||
+        selectedX >= originalDimensions.width ||
+        selectedY >= originalDimensions.height
+      ) {
+        setError('Enter valid pixel coordinates.');
+        return;
+      }
+    }
+
+    if (activeSection === '06' && activeTool === 'pixel_cmyk') {
+      const inputs = [rgbRed, rgbGreen, rgbBlue];
+
+      const invalid = inputs.some((value) => {
+        const number = Number(value);
+
+        return (
+          value.trim() === '' ||
+          !Number.isInteger(number) ||
+          number < 0 ||
+          number > 255
+        );
+      });
+
+      if (invalid) {
+        setError(
+          'RGB values must be whole numbers between 0 and 255.'
+        );
+        return;
+      }
+    }
+
+    processingRef.current = true;
+    setProcessing(true);
+    clearResults();
+
+    const imageVersion = imageVersionRef.current;
+
+    try {
+      // SECTION 06: SINGLE-PIXEL CONVERSION
+      if (activeSection === '06' && activeTool === 'pixel_cmyk') {
+        const result = await convertPixelToCMYK(
+          Number(rgbRed),
+          Number(rgbGreen),
+          Number(rgbBlue)
+        );
+
+        if (imageVersion === imageVersionRef.current) {
+          setPixelCMYK(result);
+        }
+
+        return;
+      }
+
+      if (!originalImage) {
+        throw new Error('Please upload an image first.');
+      }
+
+      const response = await fetch(originalImage);
+
+      if (!response.ok) {
+        throw new Error('Could not read the original image.');
+      }
+
+      const imageBlob = await response.blob();
+
+      // SECTION 05: HISTOGRAMS
+      if (activeSection === '05') {
+        if (activeTool === 'verify') {
+          const result = await verifyHistogramPixels(imageBlob);
+
+          if (imageVersion === imageVersionRef.current) {
+            setHistogramVerification(result);
+          }
+
+          return;
+        }
+
+        const result = activeTool === 'hist_complete' ? await completeHistogram(imageBlob) : activeTool === 'hist_interactive' ? await generateInteractiveMask(imageBlob, mask ?? (() => { throw new Error('Select a region first.'); })()) : await generateHistogram(imageBlob, activeTool as HistogramOperation);
+
+        if (imageVersion !== imageVersionRef.current) {
+          URL.revokeObjectURL(result);
+          return;
+        }
+
+        rememberGeneratedUrl(result);
+        setHistogramImage(result);
+        setGalleryResultOperation(currentTool?.name ?? activeTool);
+
+        return;
+      }
+
+      // SECTION 06: RGB RECONSTRUCTION PIPELINE
+      if (isPipeline) {
+        // These are the existing instructor-based operations.
+        // No new image-processing algorithm is introduced.
+
+        const [cmykResponse, reconstructionResponse] =
+          await Promise.allSettled([
+            processColorModel(imageBlob, 'cmyk'),
+            processColorModel(imageBlob, 'reconstruct'),
+          ]);
+
+        // Both requests must succeed before showing the pipeline.
+        if (
+          cmykResponse.status === 'rejected' ||
+          reconstructionResponse.status === 'rejected'
+        ) {
+          if (cmykResponse.status === 'fulfilled') {
+            URL.revokeObjectURL(cmykResponse.value);
+          }
+
+          if (reconstructionResponse.status === 'fulfilled') {
+            URL.revokeObjectURL(reconstructionResponse.value);
+          }
+
+          const reason =
+            cmykResponse.status === 'rejected'
+              ? cmykResponse.reason
+              : reconstructionResponse.status === 'rejected'
+                ? reconstructionResponse.reason
+                : null;
+
+          throw reason instanceof Error
+            ? reason
+            : new Error('Could not generate the reconstruction pipeline.');
+        }
+
+        const cmykUrl = cmykResponse.value;
+        const reconstructedUrl = reconstructionResponse.value;
+
+        if (imageVersion !== imageVersionRef.current) {
+          URL.revokeObjectURL(cmykUrl);
+          URL.revokeObjectURL(reconstructedUrl);
+          return;
+        }
+
+        rememberGeneratedUrl(cmykUrl);
+        rememberGeneratedUrl(reconstructedUrl);
+
+        setGalleryResultOperation('RGB Reconstruction');
+        setPipelineResult({
+          cmyk: cmykUrl,
+          reconstructed: reconstructedUrl,
+        });
+
+        return;
+      }
+
+      // SECTION 06: CMY / CMYK
+      if (activeSection === '06' && activeTool === 'color_accuracy') {
+        const note = await reconstructionAccuracy(imageBlob);
+        if (imageVersion === imageVersionRef.current) setAnalysisNote(note);
+        return;
+      }
+      if (activeSection === '06') {
+        const result = activeTool === 'color_complete' ? await completeColor(imageBlob) : await processColorModel(
+          imageBlob,
+          activeTool as ColorModelOperation
+        );
+
+        if (imageVersion !== imageVersionRef.current) {
+          URL.revokeObjectURL(result);
+          return;
+        }
+
+        rememberGeneratedUrl(result);
+        setColorModelImage(result);
+        setGalleryResultOperation(currentTool?.name ?? activeTool);
+
+        return;
+      }
+
+      // SECTION 07: IMAGE QUANTIZATION
+      if (activeSection === '07') {
+        if (activeTool === 'quantize_info') {
+          const note = await quantizationInfo(imageBlob);
+          if (imageVersion === imageVersionRef.current) setAnalysisNote(note);
+          return;
+        }
+        if (activeTool === 'quantize_all') {
+          const result = await completeQuantization(imageBlob);
+          if (imageVersion !== imageVersionRef.current) { URL.revokeObjectURL(result); return; }
+          rememberGeneratedUrl(result); setProcessedImage(result); setGalleryResultOperation(currentTool?.name ?? activeTool); return;
+        }
+        const bits = Number(activeTool.replace('quantize_', ''));
+        if (![1, 2, 3, 4, 5].includes(bits)) {
+          throw new Error('Unsupported quantization tool.');
+        }
+        const result = await processQuantization(imageBlob, bits);
+        if (imageVersion !== imageVersionRef.current) {
+          URL.revokeObjectURL(result);
+          return;
+        }
+        rememberGeneratedUrl(result);
+        setProcessedImage(result);
+        setGalleryResultOperation(currentTool?.name ?? activeTool);
+        return;
+      }
+
+      // SECTION 04: DIGITAL IMAGES
+      if (activeSection !== '04') {
+        throw new Error('This section is not available yet.');
+      }
+
+      if (activeTool === 'properties') {
+        const result = await getImageProperties(imageBlob);
+
+        if (imageVersion === imageVersionRef.current) {
+          setProperties(result);
+        }
+
+        return;
+      }
+
+      if (activeTool === 'pixel') {
+        const result = await getPixelInformation(
+          imageBlob,
+          selectedX,
+          selectedY
+        );
+
+        if (imageVersion === imageVersionRef.current) {
+          setPixelInfo(result);
+        }
+
+        return;
+      }
+
+      let result: string;
+
+      switch (activeTool) {
+        case 'grayscale':
+          result = await processGrayscale(imageBlob);
+          break;
+
+        case 'binary':
+          result = await processBinary(
+            imageBlob,
+            selectedThreshold
+          );
+          break;
+
+        case 'resize':
+          result = await processResize(
+            imageBlob,
+            selectedWidth,
+            selectedHeight
+          );
+          break;
+
+        case 'rotate':
+          result = await processRotate(
+            imageBlob,
+            rotation
+          );
+          break;
+
+        case 'display':
+          result = await processDisplay(imageBlob);
+          break;
+
+        default:
+          throw new Error('This tool is not available yet.');
+      }
+
+      if (imageVersion !== imageVersionRef.current) {
+        URL.revokeObjectURL(result);
+        return;
+      }
+
+      rememberGeneratedUrl(result);
+      setProcessedImage(result);
+      setGalleryResultOperation(currentTool?.name ?? activeTool);
+    } catch (caughtError) {
+      if (imageVersion === imageVersionRef.current) {
+        setError(
+          caughtError instanceof Error
+            ? caughtError.message
+            : 'Image processing failed.'
+        );
+      }
+    } finally {
+      processingRef.current = false;
+      setProcessing(false);
+    }
+  }
+
+  function handleReset() {
+    imageVersionRef.current += 1;
+
+    setProcessedImage(originalImage);
+    setViewMode('editor');
+
+    clearResults();
+  }
+
+  function handleRemoveImage() {
+    imageVersionRef.current += 1;
+
+    setMask(null);
+    setOriginalImage(null);
+    setProcessedImage(null);
+    setOriginalDimensions(null);
+
+    setFileName('image');
+    setViewMode('editor');
+
+    setWidth('300');
+    setHeight('300');
+    setThreshold('127');
+
+    setPixelX('0');
+    setPixelY('0');
+
+    clearResults();
+
+    sessionStorage.removeItem('dejo-selected-image');
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }
+
+  const galleryProcessedImage =
+    activeSection === '05' ? histogramImage :
+    activeSection === '06' ? (isPipeline ? pipelineResult?.reconstructed : colorModelImage) :
+    galleryResultOperation ? processedImage : null;
+
+  async function handleSaveToGallery() {
+    if (!originalImage || !galleryProcessedImage || !galleryResultOperation || savingGallery) return;
+    if (!token || !user) {
+      setGalleryMessage('Please sign in to save images to My Gallery.');
+      return;
+    }
+    setSavingGallery(true);
+    setGalleryMessage('');
+    try {
+      await saveGalleryItem(
+        token,
+        fileName.replace(/\.[^.]+$/, '') || 'Untitled image',
+        `${currentSection?.name ?? 'Section'} / ${galleryResultOperation}`,
+        originalImage,
+        galleryProcessedImage,
+      );
+      setGalleryMessage('Saved successfully! Open My Gallery to view Before / After.');
+    } catch (caught) {
+      setGalleryMessage(caught instanceof Error ? caught.message : 'Could not save the image.');
+    } finally {
+      setSavingGallery(false);
+    }
+  }
+
+  function handleDownload() {
+    const downloadImage =
+      activeSection === '05'
+        ? histogramImage
+        : activeSection === '06'
+          ? isPipeline
+            ? pipelineResult?.reconstructed ?? null
+            : colorModelImage
+          : processedImage;
+
+    if (!downloadImage) return;
+
+    const link = document.createElement('a');
+    link.href = downloadImage;
+
+    const baseName = fileName.replace(/\.[^.]+$/, '');
+
+    if (activeSection === '05') {
+      link.download =
+        `dejo-${baseName}-${activeTool}-histogram.png`;
+    } else if (isPipeline) {
+      link.download =
+        `dejo-${baseName}-reconstructed-rgb.png`;
+    } else if (activeSection === '06') {
+      link.download =
+        `dejo-${baseName}-${activeTool}.png`;
+    } else {
+      link.download = `dejo-${baseName}.png`;
+    }
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  function handleSelectSection(sectionId: string) {
+    const section = imageSections.find(
+      (item) => item.id === sectionId
+    );
+
+    imageVersionRef.current += 1;
+
+    setMask(null);
+    setActiveSection(sectionId);
+    setProcessedImage(originalImage);
+    setActiveTool(section?.tools[0]?.id ?? '');
+
+    setViewMode('editor');
+    clearResults();
+  }
+
+  function handleSelectTool(toolId: string) {
+    imageVersionRef.current += 1;
+
+    setMask(null);
+    setActiveTool(toolId);
+    setProcessedImage(originalImage);
+    setSectionsOpen(false);
+
+    setViewMode('editor');
+    clearResults();
+  }
+
+  function toggleTheme() {
+    setTheme((current) =>
+      current === 'light' ? 'dark' : 'light'
+    );
+  }
+
+  const canDownload =
+    activeSection === '05'
+      ? Boolean(histogramImage)
+      : activeSection === '06'
+        ? isPipeline
+          ? Boolean(pipelineResult?.reconstructed)
+          : Boolean(colorModelImage)
+        : Boolean(processedImage);
+
+  return (
+    <main className="dejo-editor">
+      {/* HEADER */}
+
+      <header className="studio-header">
+        <div className="studio-header-left">
+          <Link to="/" className="studio-logo">
+            Dejo
+          </Link>
+
+          <span className="studio-header-divider" />
+
+          <button
+            type="button"
+            className={`studio-menu-button ${
+              sectionsOpen ? 'is-active' : ''
+            }`}
+            onClick={() => setSectionsOpen((open) => !open)}
+            aria-expanded={sectionsOpen}
+            aria-controls="studio-sections-panel"
+          >
+            <span aria-hidden="true">&#9776;</span>
+            <span>Sections</span>
+          </button>
+
+          <span className="studio-header-title">
+            Image Editor
+          </span>
+        </div>
+
+        <div className="studio-header-actions">
+          <button
+            type="button"
+            className="studio-header-button studio-open-button"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Open Image
+          </button>
+
+          <button
+            type="button"
+            className="studio-header-button"
+            onClick={() => void handleSaveToGallery()}
+            disabled={!originalImage || !galleryProcessedImage || !galleryResultOperation || savingGallery}
+            title={!user ? 'Sign in to save to My Gallery' : 'Save both original and processed images'}
+          >
+            {savingGallery ? 'Saving...' : 'Save to My Gallery'}
+          </button>
+
+          <button
+            type="button"
+            className="studio-header-button"
+            onClick={handleDownload}
+            disabled={!canDownload}
+          >
+            Download
+          </button>
+
+          <button
+            type="button"
+            className="studio-icon-button"
+            onClick={toggleTheme}
+            aria-label="Toggle theme"
+          >
+            {theme === 'light' ? '\u263E' : '\u2600'}
+          </button>
+
+          <Link to="/" className="studio-exit-button">
+            Exit
+          </Link>
+        </div>
+      </header>
+
+      {/* SECTIONS BACKDROP */}
+
+      {sectionsOpen && (
+        <button
+          type="button"
+          className="studio-panel-backdrop"
+          aria-label="Close sections"
+          onClick={() => setSectionsOpen(false)}
+        />
+      )}
+
+      {/* SECTIONS PANEL */}
+
+      <aside
+        id="studio-sections-panel"
+        className={`studio-sections-panel ${
+          sectionsOpen ? 'is-open' : ''
+        }`}
+        aria-label="Image processing sections"
+        aria-hidden={!sectionsOpen}
+      >
+        <div className="studio-panel-heading">
+          <div>
+            <span className="studio-overline">
+              IMAGE TOOLS
+            </span>
+
+            <h2>Sections</h2>
+          </div>
+
+          <button
+            type="button"
+            className="studio-panel-close"
+            onClick={() => setSectionsOpen(false)}
+            aria-label="Close sections"
+          >
+            &times;
+          </button>
+        </div>
+
+        <div className="studio-sections-list">
+          {imageSections.map((section) => (
+            <div
+              key={section.id}
+              className="studio-section-group"
+            >
+              <button
+                type="button"
+                className={`studio-section-item ${
+                  activeSection === section.id
+                    ? 'is-selected'
+                    : ''
+                }`}
+                onClick={() => handleSelectSection(section.id)}
+              >
+                <span>{section.name}</span>
+
+                <span aria-hidden="true">
+                  {activeSection === section.id
+                    ? '\u2304'
+                    : '\u203A'}
+                </span>
+              </button>
+
+              {activeSection === section.id && (
+                <div className="studio-section-tools">
+                  {section.tools.length === 0 ? (
+                    <p className="studio-coming-soon">
+                      Tools will be added soon.
+                    </p>
+                  ) : (
+                    section.tools.map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        className={`studio-tool-item ${
+                          activeTool === tool.id
+                            ? 'is-selected'
+                            : ''
+                        }`}
+                        onClick={() => handleSelectTool(tool.id)}
+                      >
+                        {tool.name}
+
+                        {!tool.available && (
+                          <span className="studio-tool-pending">
+                            Soon
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      {/* BEFORE / AFTER VIEW */}
+
+      {viewMode === 'comparison' ? (
+        <section className="studio-compare-page">
+          <div className="studio-compare-heading">
+            <div>
+              <span className="studio-overline">
+                IMAGE COMPARISON
+              </span>
+
+              <h1>Before &amp; After</h1>
+
+              <p>
+                Compare the original image with your result.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              className="studio-secondary-button"
+              onClick={() => setViewMode('editor')}
+            >
+              Back to Editor
+            </button>
+          </div>
+
+          {originalImage && comparisonImage && (
+            <BeforeAfter
+              originalImage={originalImage}
+              processedImage={comparisonImage}
+            />
+          )}
+        </section>
+      ) : (
+        <section className="studio-body">
+          {/* WORKSPACE TITLE */}
+
+          <div className="studio-workspace-heading">
+            <div>
+              <span className="studio-overline">
+                {currentSection?.name ?? 'IMAGE EDITOR'}
+              </span>
+
+              <h1>
+                {currentTool?.name ?? 'Image Workspace'}
+              </h1>
+            </div>
+          </div>
+
+          {/* MAIN IMAGE PREVIEW */}
+          {/* Pipeline results replace the large preview. */}
+
+          {!(isPipeline && pipelineResult) && (
+            <div className="studio-image-stage">
+              {previewImage && activeSection === '05' && activeTool === 'hist_interactive' ? (
+                <div style={{position:'relative', display:'inline-block', maxWidth:'100%', touchAction:'none'}}>
+                  <img src={previewImage} alt="Drag to select histogram region" className="studio-preview-image" style={{display:'block', width:'auto', height:'auto', maxWidth:'100%'}} draggable={false}
+                    onPointerDown={e => { const r=e.currentTarget.getBoundingClientRect(); maskStart.current={x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}; e.currentTarget.setPointerCapture(e.pointerId); setMask(null); }}
+                    onPointerMove={e => { if (!maskStart.current || !originalDimensions) return; const r=e.currentTarget.getBoundingClientRect(); const clamp=(v:number)=>Math.max(0,Math.min(1,v)); const a=maskStart.current; const b={x:clamp((e.clientX-r.left)/r.width),y:clamp((e.clientY-r.top)/r.height)}; const x=Math.floor(Math.min(a.x,b.x)*originalDimensions.width); const y=Math.floor(Math.min(a.y,b.y)*originalDimensions.height); const width=Math.ceil(Math.max(a.x,b.x)*originalDimensions.width)-x; const height=Math.ceil(Math.max(a.y,b.y)*originalDimensions.height)-y; setMask({x,y,width,height}); }}
+                    onPointerUp={() => {maskStart.current=null;}} onPointerCancel={() => {maskStart.current=null;}} />
+                  {mask && originalDimensions && <div style={{position:'absolute',pointerEvents:'none',border:'2px solid #496B9B',background:'rgba(73,107,155,.15)',left:`${100*mask.x/originalDimensions.width}%`,top:`${100*mask.y/originalDimensions.height}%`,width:`${100*mask.width/originalDimensions.width}%`,height:`${100*mask.height/originalDimensions.height}%`}} />}
+                </div>
+              ) : previewImage ? (
+                <img
+                  src={previewImage}
+                  alt="Image preview"
+                  className="studio-preview-image"
+                />
+              ) : (
+                <div className="studio-empty-state">
+                  <span
+                    className="studio-empty-icon"
+                    aria-hidden="true"
+                  >
+                    &#9633;
+                  </span>
+
+                  <h2>Your canvas is ready</h2>
+
+                  <p>Open an image to start editing.</p>
+
+                  <button
+                    type="button"
+                    className="studio-primary-button"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Choose Image
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* RGB RECONSTRUCTION PIPELINE */}
+
+          {isPipeline && pipelineResult && originalImage && (
+            <section
+              className="studio-result-panel"
+              aria-label="RGB Reconstruction Pipeline"
+            >
+              <span className="studio-overline">
+                SECTION 06 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â COLOR RECONSTRUCTION
+              </span>
+
+              <h2
+                style={{
+                  margin: '12px 0 8px',
+                  fontSize: '25px',
+                }}
+              >
+                RGB Reconstruction Pipeline
+              </h2>
+
+              <p
+                className="studio-result-note"
+                style={{ marginBottom: '25px' }}
+              >
+                Follow the complete color conversion process
+                using the instructor&apos;s RGB to CMYK
+                conversion and RGB reconstruction formulas.
+              </p>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns:
+                    'repeat(auto-fit, minmax(230px, 1fr))',
+                  gap: '18px',
+                  alignItems: 'stretch',
+                }}
+              >
+                {/* STEP 01 */}
+
+                <article style={pipelineCardStyle}>
+                  <span style={pipelineLabelStyle}>
+                    STEP 01 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â INPUT
+                  </span>
+
+                  <h3 style={pipelineTitleStyle}>
+                    Original RGB
+                  </h3>
+
+                  <img
+                    src={originalImage}
+                    alt="Step 1: Original RGB image"
+                    style={pipelineImageStyle}
+                  />
+
+                  <p style={pipelineDescriptionStyle}>
+                    The original image before conversion.
+                    RGB uses Red, Green, and Blue channels.
+                  </p>
+                </article>
+
+                {/* STEP 02 */}
+
+                <article style={pipelineCardStyle}>
+                  <span style={pipelineLabelStyle}>
+                    STEP 02 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â CONVERSION
+                  </span>
+
+                  <h3 style={pipelineTitleStyle}>
+                    CMYK Channels
+                  </h3>
+
+                  <img
+                    src={pipelineResult.cmyk}
+                    alt="Step 2: Cyan, Magenta, Yellow, and Black ink separations"
+                    style={pipelineImageStyle}
+                  />
+
+                  <p style={pipelineDescriptionStyle}>
+                    The RGB image is converted to CMYK,
+                    then separated into Cyan, Magenta,
+                    Yellow, and Black ink channels.
+                  </p>
+                </article>
+
+                {/* STEP 03 */}
+
+                <article style={pipelineCardStyle}>
+                  <span style={pipelineLabelStyle}>
+                    STEP 03 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â OUTPUT
+                  </span>
+
+                  <h3 style={pipelineTitleStyle}>
+                    Reconstructed RGB
+                  </h3>
+
+                  <img
+                    src={pipelineResult.reconstructed}
+                    alt="Step 3: RGB image reconstructed from CMYK"
+                    style={pipelineImageStyle}
+                  />
+
+                  <p style={pipelineDescriptionStyle}>
+                    The RGB image is reconstructed from
+                    CMYK using the instructor&apos;s formula.
+                    It should closely match the original.
+                  </p>
+                </article>
+              </div>
+
+              {/* PROCESS SUMMARY */}
+
+              <div
+                style={{
+                  marginTop: '22px',
+                  padding: '17px 20px',
+                  borderRadius: '12px',
+                  background: 'rgba(73, 107, 155, 0.09)',
+                  border: '1px solid rgba(73, 107, 155, 0.18)',
+                  textAlign: 'center',
+                }}
+              >
+                <strong
+                  style={{
+                    display: 'block',
+                    fontSize: '14px',
+                    letterSpacing: '0.4px',
+                  }}
+                >
+                  RGB ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ CMYK ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ RGB
+                </strong>
+
+                <p
+                  style={{
+                    margin: '8px 0 0',
+                    fontSize: '13px',
+                    lineHeight: 1.7,
+                  }}
+                >
+                  The final image is expected to look similar
+                  to the original because reconstruction
+                  restores the RGB values from CMYK.
+                </p>
+              </div>
+            </section>
+          )}
+
+          {/* SECTION 07 SETTINGS */}
+          {originalImage && activeSection === '07' && (
+            <section className="studio-tool-settings">
+              <div className="studio-settings-heading">
+                <span className="studio-overline">IMAGE QUANTIZATION</span>
+                <h3>{currentTool?.name}</h3>
+                <p>{currentTool?.description}</p>
+              </div>
+              <p className="studio-settings-note">
+                Uses NumPy linspace, digitize, and vectorize from Session 07.
+                Click Apply to compare the original and quantized images.
+              </p>
+            </section>
+          )}
+
+          {/* SECTION 04 SETTINGS */}
+
+          {originalImage && activeSection === '04' && (
+            <section className="studio-tool-settings">
+              <div className="studio-settings-heading">
+                <span className="studio-overline">
+                  TOOL SETTINGS
+                </span>
+
+                <h3>{currentTool?.name}</h3>
+                <p>{currentTool?.description}</p>
+              </div>
+
+              {activeTool === 'resize' && (
+                <div className="studio-settings-content">
+                  {originalDimensions && (
+                    <p className="studio-original-size">
+                      Original: {originalDimensions.width} ÃƒÆ’Ã¢â‚¬â€{' '}
+                      {originalDimensions.height} px
+                    </p>
+                  )}
+
+                  <div className="studio-settings-fields">
+                    <label>
+                      Width (px)
+
+                      <input
+                        type="number"
+                        min="1"
+                        max="10000"
+                        value={width}
+                        onChange={(event) =>
+                          setWidth(event.target.value)
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Height (px)
+
+                      <input
+                        type="number"
+                        min="1"
+                        max="10000"
+                        value={height}
+                        onChange={(event) =>
+                          setHeight(event.target.value)
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {activeTool === 'binary' && (
+                <div className="studio-settings-content">
+                  <div className="studio-settings-fields">
+                    <label>
+                      Threshold (0-255)
+
+                      <input
+                        type="number"
+                        min="0"
+                        max="255"
+                        value={threshold}
+                        onChange={(event) =>
+                          setThreshold(event.target.value)
+                        }
+                      />
+                    </label>
+                    <label className="studio-threshold-slider">
+                      Adjust Threshold
+                      <input
+                        type="range"
+                        min="0"
+                        max="255"
+                        step="1"
+                        value={threshold.trim() === '' ? 127 : Math.min(255, Math.max(0, Number(threshold) || 0))}
+                        onChange={(event) => setThreshold(event.target.value)}
+                      />
+                      <span className="studio-threshold-scale" aria-hidden="true">
+                        <span>0</span>
+                        <span>255</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {activeTool === 'rotate' && (
+                <div className="studio-settings-content">
+                  <div className="studio-settings-fields">
+                    <label>
+                      Rotation
+
+                      <select
+                        value={rotation}
+                        onChange={(event) =>
+                          setRotation(
+                            event.target.value as RotationDirection
+                          )
+                        }
+                      >
+                        <option value="clockwise">
+                          90Ãƒâ€šÃ‚Â° Clockwise
+                        </option>
+
+                        <option value="180">
+                          180Ãƒâ€šÃ‚Â°
+                        </option>
+
+                        <option value="counterclockwise">
+                          90Ãƒâ€šÃ‚Â° Counterclockwise
+                        </option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {activeTool === 'pixel' && (
+                <div className="studio-settings-content">
+                  {originalDimensions && (
+                    <p className="studio-original-size">
+                      X: 0-{originalDimensions.width - 1}
+                      {' Ãƒâ€šÃ‚Â· '}
+                      Y: 0-{originalDimensions.height - 1}
+                    </p>
+                  )}
+
+                  <div className="studio-settings-fields">
+                    <label>
+                      X Coordinate
+
+                      <input
+                        type="number"
+                        min="0"
+                        value={pixelX}
+                        onChange={(event) =>
+                          setPixelX(event.target.value)
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Y Coordinate
+
+                      <input
+                        type="number"
+                        min="0"
+                        value={pixelY}
+                        onChange={(event) =>
+                          setPixelY(event.target.value)
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {activeTool === 'grayscale' && (
+                <p className="studio-settings-note">
+                  No additional settings required.
+                </p>
+              )}
+
+              {activeTool === 'properties' && (
+                <p className="studio-settings-note">
+                  Click Apply to inspect the original image.
+                </p>
+              )}
+
+              {activeTool === 'display' && (
+                <p className="studio-settings-note">
+                  Click Apply to display the original image.
+                </p>
+              )}
+            </section>
+          )}
+
+          {analysisNote && <section className="studio-result-panel"><h3>{currentTool?.name}</h3><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{analysisNote}</pre></section>}
+          {activeSection === '05' && activeTool === 'hist_interactive' && <p className="studio-settings-note">Drag over the image to select a region. {mask ? `${mask.width} × ${mask.height} pixels` : 'No region selected.'}</p>}
+          {/* SECTION 05 SETTINGS */}
+
+          {originalImage && activeSection === '05' && (
+            <section className="studio-tool-settings">
+              <div className="studio-settings-heading">
+                <span className="studio-overline">
+                  IMAGE HISTOGRAM
+                </span>
+
+                <h3>{currentTool?.name}</h3>
+                <p>{currentTool?.description}</p>
+              </div>
+
+              <div className="studio-settings-content">
+                <p className="studio-settings-note">
+                  This tool analyzes pixel intensities
+                  without changing the original image.
+                  Click Apply to generate the result.
+                </p>
+              </div>
+            </section>
+          )}
+
+          {/* SECTION 06 SETTINGS */}
+
+          {activeSection === '06' &&
+            (originalImage || canConvertPixelWithoutImage) && (
+              <section className="studio-tool-settings">
+                <div className="studio-settings-heading">
+                  <span className="studio-overline">
+                    COLOR MODELS
+                  </span>
+
+                  <h3>{currentTool?.name}</h3>
+                  <p>{currentTool?.description}</p>
+                </div>
+
+                {activeTool === 'pixel_cmyk' ? (
+                  <div className="studio-settings-content">
+                    <div className="studio-settings-fields">
+                      <label>Choose RGB color<input type="color" value={'#'+[rgbRed,rgbGreen,rgbBlue].map(v=>Math.max(0,Math.min(255,Math.round(Number(v)||0))).toString(16).padStart(2,'0')).join('')} onChange={e=>{const v=e.target.value;setRgbRed(String(parseInt(v.slice(1,3),16)));setRgbGreen(String(parseInt(v.slice(3,5),16)));setRgbBlue(String(parseInt(v.slice(5,7),16)));}} /></label>
+                      <label>
+                        Red (0ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“255)
+
+                        <input
+                          type="number"
+                          min="0"
+                          max="255"
+                          value={rgbRed}
+                          onChange={(event) =>
+                            setRgbRed(event.target.value)
+                          }
+                        />
+                      </label>
+
+                      <label>
+                        Green (0ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“255)
+
+                        <input
+                          type="number"
+                          min="0"
+                          max="255"
+                          value={rgbGreen}
+                          onChange={(event) =>
+                            setRgbGreen(event.target.value)
+                          }
+                        />
+                      </label>
+
+                      <label>
+                        Blue (0ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“255)
+
+                        <input
+                          type="number"
+                          min="0"
+                          max="255"
+                          value={rgbBlue}
+                          onChange={(event) =>
+                            setRgbBlue(event.target.value)
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="studio-settings-note">
+                    {isPipeline
+                      ? 'Click Apply to display all three stages: Original RGB, CMYK Channels, and Reconstructed RGB.'
+                      : 'Click Apply to generate the color-model result using the Section 06 formulas.'}
+                  </p>
+                )}
+              </section>
+            )}
+
+          {/* SECTION 06: CMY / CMYK RESULTS */}
+
+          {colorModelImage &&
+            activeSection === '06' &&
+            !isPipeline && (
+              <section className="studio-result-panel">
+                <span className="studio-overline">
+                  SECTION 06 RESULT
+                </span>
+
+                <h3>{currentTool?.name}</h3>
+
+                <div
+                  style={{
+                    padding: '18px',
+                    border: '1px solid #A9C4E8',
+                    borderRadius: '10px',
+                    background: '#FFFFFF',
+                  }}
+                >
+                  <img
+                    src={colorModelImage}
+                    alt={`${currentTool?.name} result`}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      maxHeight: '520px',
+                      objectFit: 'contain',
+                    }}
+                  />
+                </div>
+
+                <p className="studio-result-note">
+                  {activeTool === 'cmyk'
+                    ? 'Four CMYK ink separations. Darker areas represent more ink.'
+                    : 'CMY negative generated using the instructorÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s Section 06 formulas.'}
+                </p>
+              </section>
+            )}
+
+          {/* SECTION 06: SINGLE PIXEL RESULT */}
+
+          {pixelCMYK &&
+            activeSection === '06' &&
+            activeTool === 'pixel_cmyk' && (
+              <section className="studio-result-panel">
+                <span className="studio-overline">
+                  SECTION 06 RESULT
+                </span>
+
+                <h3>Single-Pixel RGB to CMYK</h3>
+
+                <p className="studio-result-note">
+                  RGB ({pixelCMYK.rgb.r},{' '}
+                  {pixelCMYK.rgb.g},{' '}
+                  {pixelCMYK.rgb.b})
+                </p>
+
+                <div className="studio-result-grid">
+                  {(['c', 'm', 'y', 'k'] as const).map(
+                    (channel) => (
+                      <div key={channel}>
+                        <span>
+                          {(
+                            {
+                              c: 'Cyan',
+                              m: 'Magenta',
+                              y: 'Yellow',
+                              k: 'Black',
+                            } as const
+                          )[channel]}
+                        </span>
+
+                        <strong>
+                          {pixelCMYK.cmyk[channel].toFixed(4)}
+                        </strong>
+                      </div>
+                    )
+                  )}
+                </div>
+              </section>
+            )}
+
+          {/* SECTION 05: HISTOGRAM RESULT */}
+
+          {histogramImage && activeSection === '05' && (
+            <section className="studio-result-panel">
+              <span className="studio-overline">
+                SECTION 05 RESULT
+              </span>
+
+              <h3>{currentTool?.name}</h3>
+
+              <div
+                style={{
+                  padding: '18px',
+                  border: '1px solid #A9C4E8',
+                  borderRadius: '10px',
+                  background: '#FFFFFF',
+                }}
+              >
+                <img
+                  src={histogramImage}
+                  alt={`${currentTool?.name} result`}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    maxHeight: '520px',
+                    objectFit: 'contain',
+                  }}
+                />
+              </div>
+
+              <p className="studio-result-note">
+                Histogram generated from the original image
+                using the Section 05 algorithms.
+              </p>
+            </section>
+          )}
+
+          {/* SECTION 05: PIXEL COUNT VERIFICATION */}
+
+          {histogramVerification && activeSection === '05' && (
+            <section className="studio-result-panel">
+              <span className="studio-overline">
+                SECTION 05 VERIFICATION
+              </span>
+
+              <h3>Histogram Pixel Count</h3>
+
+              <div className="studio-result-grid">
+                <div>
+                  <span>Histogram Pixels</span>
+
+                  <strong>
+                    {histogramVerification.histogram_pixels}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Image Pixels</span>
+
+                  <strong>
+                    {histogramVerification.image_pixels}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Verification</span>
+
+                  <strong>
+                    {histogramVerification.match
+                      ? 'MATCH'
+                      : 'NOT MATCHED'}
+                  </strong>
+                </div>
+              </div>
+
+              <p className="studio-result-note">
+                The sum of histogram frequencies should
+                equal image height multiplied by image width.
+              </p>
+            </section>
+          )}
+
+          {/* SECTION 04: IMAGE PROPERTIES */}
+
+          {properties &&
+            activeTool === 'properties' &&
+            activeSection === '04' && (
+              <section className="studio-result-panel">
+                <span className="studio-overline">
+                  IMAGE INFORMATION
+                </span>
+
+                <h3>Image Properties</h3>
+
+                <div className="studio-result-grid">
+                  <div>
+                    <span>Shape</span>
+
+                    <strong>
+                      ({properties.shape.join(', ')})
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Width</span>
+                    <strong>{properties.width} px</strong>
+                  </div>
+
+                  <div>
+                    <span>Height</span>
+                    <strong>{properties.height} px</strong>
+                  </div>
+
+                  <div>
+                    <span>Channels</span>
+                    <strong>{properties.channels}</strong>
+                  </div>
+
+                  <div>
+                    <span>Data Type</span>
+                    <strong>{properties.dtype}</strong>
+                  </div>
+
+                  <div>
+                    <span>Total Values</span>
+                    <strong>{properties.size}</strong>
+                  </div>
+                </div>
+
+                <p className="studio-result-note">
+                  First pixel (0, 0):{' '}
+                  {properties.first_pixel.blue !== undefined
+                    ? `B: ${properties.first_pixel.blue}, G: ${properties.first_pixel.green}, R: ${properties.first_pixel.red}`
+                    : `Value: ${properties.first_pixel.value}`}
+                </p>
+              </section>
+            )}
+
+          {/* SECTION 04: PIXEL INFORMATION */}
+
+          {pixelInfo &&
+            activeTool === 'pixel' &&
+            activeSection === '04' && (
+              <section className="studio-result-panel">
+                <span className="studio-overline">
+                  PIXEL INFORMATION
+                </span>
+
+                <h3>
+                  Pixel ({pixelInfo.x}, {pixelInfo.y})
+                </h3>
+
+                <div className="studio-result-grid">
+                  {pixelInfo.blue !== undefined ? (
+                    <>
+                      <div>
+                        <span>Blue</span>
+                        <strong>{pixelInfo.blue}</strong>
+                      </div>
+
+                      <div>
+                        <span>Green</span>
+                        <strong>{pixelInfo.green}</strong>
+                      </div>
+
+                      <div>
+                        <span>Red</span>
+                        <strong>{pixelInfo.red}</strong>
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <span>Pixel Value</span>
+                      <strong>{pixelInfo.value}</strong>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+          {/* BOTTOM TOOLBAR */}
+
+          <div className="studio-bottom-bar">
+            <div className="studio-selected-tool">
+              <span className="studio-overline">
+                SELECTED TOOL
+              </span>
+
+              <strong>
+                {currentSection?.name} /{' '}
+                {currentTool?.name ?? 'No tool selected'}
+              </strong>
+
+              <p>
+                {currentTool?.description ??
+                  'Open Sections to choose an image tool.'}
+              </p>
+            </div>
+
+            <div className="studio-bottom-actions">
+              <button
+                type="button"
+                className="studio-secondary-button"
+                onClick={handleReset}
+                disabled={!originalImage}
+              >
+                Reset
+              </button>
+
+              <button
+                type="button"
+                className="studio-secondary-button"
+                onClick={handleRemoveImage}
+                disabled={!originalImage}
+              >
+                Remove Image
+              </button>
+
+              {((activeSection === '04' ||
+                activeSection === '07' ||
+                isSection06ImageTool) && Boolean(galleryResultOperation)) && (
+                <button
+                  type="button"
+                  className="studio-secondary-button"
+                  onClick={() => setViewMode('comparison')}
+                  disabled={
+                    !originalImage || !comparisonImage
+                  }
+                >
+                  Before / After
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="studio-primary-button"
+                onClick={handleApply}
+                disabled={
+                  (!originalImage &&
+                    !canConvertPixelWithoutImage) ||
+                  !currentTool?.available ||
+                  processing
+                }
+              >
+                {processing
+                  ? 'Processing...'
+                  : `Apply ${currentTool?.name ?? 'Tool'}`}
+              </button>
+            </div>
+          </div>
+
+          {galleryMessage && (
+            <p className="studio-error" role="status">{galleryMessage}</p>
+          )}
+
+          {error && (
+            <p className="studio-error" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={handleUpload}
+      />
+    </main>
+  );
+}
+
+export default Editor;
+
+========== frontend\src\pages\PipelineStudio.tsx ==========
+
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { galleryImageUrl, saveGalleryItem } from '../services/myGalleryApi';
+import { executePipelineOperation, pipelineOperations, type PipelineOperation, type PipelineParameters } from '../data/pipelineOperations';
+import '../styles/pipeline.css';
+
+type PipelineStep = {
+  id: number;
+  operationId: string;
+  label: string;
+  kind: 'image' | 'analysis';
+  imageUrl: string;
+  resultUrl: string;
+};
+
+const initialParameters: PipelineParameters = {
+  threshold: 127, width: 640, height: 480, direction: 'clockwise',
+};
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Could not load image.'));
+    image.src = url;
+  });
+}
+
+async function exportJourney(originalUrl: string, steps: PipelineStep[]): Promise<void> {
+  const entries = [
+    { label: 'Original', url: originalUrl },
+    ...steps.map((step, index) => ({ label: `${index + 1}. ${step.label}`, url: step.resultUrl })),
+  ];
+  const images = await Promise.all(entries.map((entry) => loadImage(entry.url)));
+  const cardWidth = 360;
+  const imageHeight = 260;
+  const cardHeight = 320;
+  const gap = 24;
+  const padding = 36;
+  const columns = Math.min(3, entries.length);
+  const rows = Math.ceil(entries.length / columns);
+  const canvas = document.createElement('canvas');
+  canvas.width = padding * 2 + columns * cardWidth + (columns - 1) * gap;
+  canvas.height = 110 + padding + rows * cardHeight + (rows - 1) * gap;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Canvas is unavailable.');
+  context.fillStyle = '#f4f7fb';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#141b27';
+  context.font = 'bold 30px Arial';
+  context.fillText('DEJO - Processing Journey', padding, 52);
+  context.font = '14px Arial';
+  context.fillStyle = '#496b9b';
+  context.fillText(`${steps.length} processing steps`, padding, 80);
+  images.forEach((image, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    const x = padding + column * (cardWidth + gap);
+    const y = 110 + row * (cardHeight + gap);
+    context.fillStyle = '#ffffff';
+    context.fillRect(x, y, cardWidth, cardHeight);
+    context.strokeStyle = '#a9c4e8';
+    context.strokeRect(x, y, cardWidth, cardHeight);
+    const scale = Math.min((cardWidth - 24) / image.width, (imageHeight - 20) / image.height);
+    const width = image.width * scale;
+    const height = image.height * scale;
+    context.drawImage(image, x + (cardWidth - width) / 2, y + 12 + (imageHeight - height) / 2, width, height);
+    context.fillStyle = '#141b27';
+    context.font = 'bold 15px Arial';
+    context.fillText(entries[index].label.slice(0, 38), x + 14, y + cardHeight - 20);
+  });
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((result) => result ? resolve(result) : reject(new Error('Could not export journey.')), 'image/png');
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'dejo-processing-journey.png';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function PipelineStudio() {
+  const { token } = useAuth();
+  const [searchParams] = useSearchParams();
+  const galleryId = searchParams.get('galleryId');
+  const galleryVersion = searchParams.get('version') === 'original' ? 'original' : 'processed';
+  const [loadingGalleryImage, setLoadingGalleryImage] = useState(false);
+  const [originalUrl, setOriginalUrl] = useState<string | null>(null);
+  const [steps, setSteps] = useState<PipelineStep[]>([]);
+  const [cursor, setCursor] = useState(0);
+  const [selectedOperation, setSelectedOperation] = useState<PipelineOperation>(pipelineOperations[0]);
+  const [parameters, setParameters] = useState<PipelineParameters>(initialParameters);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [showComparison, setShowComparison] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+  const urlsRef = useRef<string[]>([]);
+  const nextStepId = useRef(1);
+  useEffect(() => {
+    return () => { urlsRef.current.forEach((url) => URL.revokeObjectURL(url)); };
+  }, []);
+
+  // Accept an image selected on Home or in the public Art Collection.
+  // My Gallery query parameters take priority over this handoff.
+  useEffect(() => {
+    if (galleryId) return;
+    const incoming = sessionStorage.getItem('dejo-selected-image');
+    if (!incoming) return;
+    let cancelled = false;
+    const importImage = async () => {
+      setLoadingGalleryImage(true);
+      setError('');
+      try {
+        // Fetching the image as a Blob makes it usable by the processing API.
+        // Remote URLs must allow CORS; otherwise the browser blocks the import.
+        const response = await fetch(incoming);
+        if (!response.ok) throw new Error('Could not download the selected image.');
+        const blob = await response.blob();
+        if (!blob.type.startsWith('image/')) throw new Error('The selected link is not an image.');
+        if (cancelled) return;
+        sessionStorage.removeItem('dejo-selected-image');
+        const url = URL.createObjectURL(blob);
+        urlsRef.current.forEach((oldUrl) => URL.revokeObjectURL(oldUrl));
+        urlsRef.current = [url];
+        setOriginalUrl(url);
+        setSteps([]);
+        setCursor(0);
+        nextStepId.current = 1;
+        setShowComparison(false);
+        setMessage('Image imported. Ready to process.');
+      } catch (caught) {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : 'Could not import image.');
+      } finally {
+        if (!cancelled) setLoadingGalleryImage(false);
+      }
+    };
+    void importImage();
+    return () => { cancelled = true; };
+  }, [galleryId]);
+
+  // Gallery image URLs require authentication; fetch a fresh blob URL rather than
+  // transferring a temporary object URL from the previous page.
+  useEffect(() => {
+    if (!galleryId) return;
+    if (!token) {
+      setError('Please log in to open an image from My Gallery.');
+      return;
+    }
+    const id = Number(galleryId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      setError('Invalid gallery image ID.');
+      return;
+    }
+    let cancelled = false;
+    setLoadingGalleryImage(true);
+    setError('');
+    void galleryImageUrl(token, id, galleryVersion)
+      .then((url) => {
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        urlsRef.current.forEach((oldUrl) => URL.revokeObjectURL(oldUrl));
+        urlsRef.current = [url];
+        setOriginalUrl(url);
+        setSteps([]);
+        setCursor(0);
+        nextStepId.current = 1;
+        setMessage('Image loaded from My Gallery. Ready to process.');
+        setShowComparison(false);
+      })
+      .catch((caught: unknown) => {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : 'Could not open gallery image.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingGalleryImage(false);
+      });
+    return () => { cancelled = true; };
+  }, [token, galleryId, galleryVersion]);
+
+  const activeSteps = steps.slice(0, cursor);
+  // Only actual image-processing results become inputs for subsequent operations.
+  const processingInputUrl = [...activeSteps].reverse().find((step) => step.kind === 'image')?.imageUrl ?? originalUrl;
+  // The preview always displays the selected stage, including analysis charts.
+  const previewUrl = cursor > 0 ? steps[cursor - 1]?.resultUrl ?? originalUrl : originalUrl;
+  const selectedStep = cursor > 0 ? steps[cursor - 1] : null;
+  const hasImageEdit = activeSteps.some((step) => step.kind === 'image');
+
+  function handleUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || busy || loadingGalleryImage) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Please choose an image file.');
+      event.target.value = '';
+      return;
+    }
+    urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    urlsRef.current = [];
+    const url = URL.createObjectURL(file);
+    urlsRef.current.push(url);
+    setOriginalUrl(url);
+    setSteps([]);
+    setCursor(0);
+    nextStepId.current = 1;
+    setError('');
+    setMessage('');
+    setShowComparison(false);
+    event.target.value = '';
+  }
+
+  function handleRemoveImage() {
+    if (busy || loadingGalleryImage) return;
+    urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    urlsRef.current = [];
+    setOriginalUrl(null);
+    setSteps([]);
+    setCursor(0);
+    nextStepId.current = 1;
+    setShowComparison(false);
+    setError('');
+    setMessage('Image removed from this workspace.');
+  }
+
+  async function handleApply() {
+    if (!processingInputUrl || busy || loadingGalleryImage) return;
+    if (selectedOperation.id === 'binary' && (!Number.isInteger(parameters.threshold) || parameters.threshold < 0 || parameters.threshold > 255)) {
+      setError('Threshold must be an integer between 0 and 255.');
+      return;
+    }
+    if (selectedOperation.id === 'resize' && (![parameters.width, parameters.height].every((value) => Number.isInteger(value) && value > 0 && value <= 10000))) {
+      setError('Width and height must be integers between 1 and 10000.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch(processingInputUrl);
+      if (!response.ok) throw new Error('Could not read the current image.');
+      const image = await response.blob();
+      const resultUrl = await executePipelineOperation(image, selectedOperation.id, parameters);
+      const newStep: PipelineStep = {
+        id: nextStepId.current++,
+        operationId: selectedOperation.id,
+        label: selectedOperation.name,
+        kind: selectedOperation.kind,
+        imageUrl: selectedOperation.kind === 'image' ? resultUrl : processingInputUrl,
+        resultUrl,
+      };
+      // Branching after Undo discards the old Redo stages and their object URLs.
+      const discarded = steps.slice(cursor);
+      discarded.forEach((step) => {
+        URL.revokeObjectURL(step.resultUrl);
+        urlsRef.current = urlsRef.current.filter((url) => url !== step.resultUrl);
+      });
+      urlsRef.current.push(resultUrl);
+      setSteps([...steps.slice(0, cursor), newStep]);
+      setCursor(cursor + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Processing failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSave() {
+    if (!token) { setError('Please log in before saving to My Gallery.'); return; }
+    if (!originalUrl || !processingInputUrl || !hasImageEdit) {
+      setError('Apply at least one image-processing operation before saving.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await saveGalleryItem(token, 'Pipeline Creation', activeSteps.map((step) => step.label).join(' -> '), originalUrl, processingInputUrl);
+      setMessage('Saved privately to My Gallery.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save to My Gallery.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleJourney() {
+    if (!originalUrl || cursor === 0 || busy) return;
+    setBusy(true);
+    setError('');
+    try { await exportJourney(originalUrl, activeSteps); }
+    catch (err) { setError(err instanceof Error ? err.message : 'Could not export Processing Journey.'); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <main className="pipeline-page">
+      <div className="pipeline-shell">
+        <div className="pipeline-heading">
+          <div>
+            <span className="pipeline-eyebrow">DEJO IMAGE LAB</span>
+            <h1>Pipeline Studio</h1>
+            <p>Build your image-processing journey, one operation at a time.</p>
+          </div>
+          <Link to="/editor" className="pipeline-editor-link">Original Editor</Link>
+        </div>
+
+        <section className="pipeline-toolbar">
+          <div className="pipeline-toolbar-title">Processing Tools</div>
+          <div className="pipeline-tools">
+            {pipelineOperations.map((operation) => (
+              <button key={operation.id} type="button"
+                className={selectedOperation.id === operation.id ? 'pipeline-tool active' : 'pipeline-tool'}
+                onClick={() => { setSelectedOperation(operation); setShowInfo(false); }}>
+                {operation.name}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="pipeline-workspace">
+          <div className="pipeline-main">
+            <div className="pipeline-controls">
+              <label className="pipeline-upload">Upload Image
+                <input type="file" accept="image/*" onChange={handleUpload} disabled={busy || loadingGalleryImage} />
+              </label>
+              <button type="button" onClick={handleRemoveImage} disabled={!originalUrl || busy || loadingGalleryImage}>Remove Image</button>
+              <button type="button" onClick={() => setCursor((value) => Math.max(0, value - 1))} disabled={busy || loadingGalleryImage || cursor === 0}>Undo</button>
+              <button type="button" onClick={() => setCursor((value) => Math.min(steps.length, value + 1))} disabled={busy || loadingGalleryImage || cursor >= steps.length}>Redo</button>
+              <button type="button" onClick={() => setShowComparison((value) => !value)} disabled={!originalUrl}>Before / After</button>
+            </div>
+
+            <div className="pipeline-preview">
+              {!previewUrl ? (
+                <div className="pipeline-empty">
+                  <strong>Your canvas is ready.</strong>
+                  <span>Upload an image to start your processing pipeline.</span>
+                </div>
+              ) : showComparison && originalUrl ? (
+                <div className="pipeline-comparison">
+                  <div><span>BEFORE</span><img src={originalUrl} alt="Original image" /></div>
+                  <div><span>{selectedStep?.kind === 'analysis' ? 'ANALYSIS RESULT' : 'AFTER'}</span><img src={previewUrl} alt="Selected pipeline result" /></div>
+                </div>
+              ) : (
+                <div className="pipeline-preview-content">
+                  {selectedStep && <span className="pipeline-preview-label">{cursor}. {selectedStep.label}{selectedStep.kind === 'analysis' ? ' · Analysis' : ''}</span>}
+                  <img className="pipeline-current-image" src={previewUrl} alt={selectedStep ? `${selectedStep.label} result` : 'Original image'} />
+                </div>
+              )}
+            </div>
+
+            <div className="pipeline-parameters">
+              <div><h2>{selectedOperation.name}</h2><p>{selectedOperation.description}</p></div>
+              {selectedOperation.id === 'binary' && (
+                <label>Threshold
+                  <input type="number" min={0} max={255} value={parameters.threshold}
+                    onChange={(event) => setParameters((previous) => ({ ...previous, threshold: Number(event.target.value) }))} />
+                </label>
+              )}
+              {selectedOperation.id === 'resize' && (
+                <>
+                  <label>Width
+                    <input type="number" min={1} max={10000} value={parameters.width}
+                      onChange={(event) => setParameters((previous) => ({ ...previous, width: Number(event.target.value) }))} />
+                  </label>
+                  <label>Height
+                    <input type="number" min={1} max={10000} value={parameters.height}
+                      onChange={(event) => setParameters((previous) => ({ ...previous, height: Number(event.target.value) }))} />
+                  </label>
+                </>
+              )}
+              {selectedOperation.id === 'rotate' && (
+                <label>Direction
+                  <select value={parameters.direction}
+                    onChange={(event) => setParameters((previous) => ({ ...previous, direction: event.target.value as PipelineParameters['direction'] }))}>
+                    <option value="clockwise">Clockwise</option>
+                    <option value="180">180 degrees</option>
+                    <option value="counterclockwise">Counterclockwise</option>
+                  </select>
+                </label>
+              )}
+              <button type="button" className="pipeline-learn-button" onClick={() => setShowInfo((value) => !value)}>{showInfo ? 'Hide Info' : 'Learn More'}</button>
+              <button type="button" className="pipeline-apply-button" disabled={!originalUrl || busy || loadingGalleryImage} onClick={() => void handleApply()}>{loadingGalleryImage ? 'Loading image...' : busy ? 'Processing...' : 'Apply Operation'}</button>
+            </div>
+
+            {showInfo && <div className="pipeline-info">
+              <h3>About {selectedOperation.name}</h3>
+              <p><strong>What:</strong> {selectedOperation.description}</p>
+              <p><strong>How:</strong> {selectedOperation.how}</p>
+              <p><strong>When:</strong> {selectedOperation.when}</p>
+            </div>}
+            {error && <p className="pipeline-error" role="alert">{error}</p>}
+            {message && <p className="pipeline-success" role="status">{message}</p>}
+            <div className="pipeline-export-actions">
+              <button type="button" disabled={!originalUrl || cursor === 0 || busy || loadingGalleryImage} onClick={() => void handleJourney()}>Export Processing Journey</button>
+              <button type="button" disabled={!originalUrl || !hasImageEdit || busy || loadingGalleryImage} onClick={() => void handleSave()}>Save to My Gallery</button>
+            </div>
+          </div>
+
+          <aside className="pipeline-history">
+            <div className="pipeline-history-heading"><h2>Processing History</h2><span>{cursor} steps</span></div>
+            {originalUrl && (
+              <button type="button" className={cursor === 0 ? 'pipeline-history-item selected' : 'pipeline-history-item'}
+                onClick={() => setCursor(0)} disabled={busy} aria-current={cursor === 0 ? 'step' : undefined}>
+                <img src={originalUrl} alt="" /><span>Original Image</span>
+              </button>
+            )}
+            {steps.map((step, index) => (
+              <button type="button" key={step.id}
+                className={cursor === index + 1 ? 'pipeline-history-item selected' : 'pipeline-history-item'}
+                onClick={() => setCursor(index + 1)} disabled={busy}
+                aria-current={cursor === index + 1 ? 'step' : undefined}>
+                <img src={step.resultUrl} alt="" />
+                <span>{index + 1}. {step.label}<small>{step.kind === 'analysis' ? 'Analysis' : 'Image Processing'}</small></span>
+              </button>
+            ))}
+            {!originalUrl && <p className="pipeline-history-empty">Your processing steps will appear here.</p>}
+          </aside>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+
+========== frontend\src\data\pipelineOperations.ts ==========
+
+import { processQuantization } from '../services/quantizationApi';
+import {
+  processBinary,
+  processGrayscale,
+  processResize,
+  processRotate,
+  type RotationDirection,
+} from '../services/api';
+
+import {
+  generateHistogram,
+  type HistogramOperation,
+} from '../services/histogramApi';
+
+import {
+  processColorModel,
+  type ColorModelOperation,
+} from '../services/colorModelsApi';
+
+export type PipelineKind = 'image' | 'analysis';
+
+export type PipelineOperation = {
+  id: string;
+  name: string;
+  kind: PipelineKind;
+  description: string;
+  how: string;
+  when: string;
+};
+
+export const pipelineOperations: PipelineOperation[] = [
+  {
+    id: 'quantize_5',
+    name: '5-bit Quantization',
+    kind: 'image',
+    description: 'Reduce each channel to 32 intensity levels.',
+    how: 'Use the Section 07 instructor algorithm: linspace, digitize, vectorize.',
+    when: 'Use it to study the visual impact of reducing color precision.',
+  },
+  {
+    id: 'quantize_4',
+    name: '4-bit Quantization',
+    kind: 'image',
+    description: 'Reduce each channel to 16 intensity levels.',
+    how: 'Use the Section 07 instructor algorithm: linspace, digitize, vectorize.',
+    when: 'Use it to study the visual impact of reducing color precision.',
+  },
+  {
+    id: 'quantize_3',
+    name: '3-bit Quantization',
+    kind: 'image',
+    description: 'Reduce each channel to 8 intensity levels.',
+    how: 'Use the Section 07 instructor algorithm: linspace, digitize, vectorize.',
+    when: 'Use it to study the visual impact of reducing color precision.',
+  },
+  {
+    id: 'quantize_2',
+    name: '2-bit Quantization',
+    kind: 'image',
+    description: 'Reduce each channel to 4 intensity levels.',
+    how: 'Use the Section 07 instructor algorithm: linspace, digitize, vectorize.',
+    when: 'Use it to study the visual impact of reducing color precision.',
+  },
+  {
+    id: 'quantize_1',
+    name: '1-bit Quantization',
+    kind: 'image',
+    description: 'Reduce each channel to 2 intensity levels.',
+    how: 'Use the Section 07 instructor algorithm: linspace, digitize, vectorize.',
+    when: 'Use it to study the visual impact of reducing color precision.',
+  },
+  {
+    id: 'grayscale',
+    name: 'Grayscale',
+    kind: 'image',
+    description: 'Convert a color image into grayscale.',
+    how: 'The image is processed using the existing Dejo Grayscale endpoint.',
+    when: 'Use it to simplify color information before further processing.',
+  },
+  {
+    id: 'binary',
+    name: 'Binary Threshold',
+    kind: 'image',
+    description: 'Convert an image into black and white using a threshold.',
+    how: 'Each pixel is compared against the selected threshold value.',
+    when: 'Use it to separate light and dark regions.',
+  },
+  {
+    id: 'resize',
+    name: 'Resize',
+    kind: 'image',
+    description: 'Change the image width and height.',
+    how: 'The existing Resize endpoint creates the requested dimensions.',
+    when: 'Use it to prepare an image for a particular size.',
+  },
+  {
+    id: 'rotate',
+    name: 'Rotate',
+    kind: 'image',
+    description: 'Rotate the image in a selected direction.',
+    how: 'Choose clockwise, counterclockwise, or 180 degrees.',
+    when: 'Use it to change or correct image orientation.',
+  },
+  {
+    id: 'hist_matplotlib',
+    name: 'Matplotlib Histogram',
+    kind: 'analysis',
+    description: 'Display a grayscale histogram using Matplotlib.',
+    how: 'The existing histogram endpoint generates a histogram visualization.',
+    when: 'Use it to examine the distribution of image intensities.',
+  },
+  {
+    id: 'hist_manual',
+    name: 'Manual Histogram',
+    kind: 'analysis',
+    description: 'Count pixel intensities using the manual histogram method.',
+    how: 'The existing endpoint calculates and visualizes intensity frequencies.',
+    when: 'Use it to understand how histogram counting works.',
+  },
+  {
+    id: 'hist_grayscale',
+    name: 'Grayscale Histogram',
+    kind: 'analysis',
+    description: 'Display a 256-bin grayscale histogram.',
+    how: 'The existing endpoint calculates the grayscale intensity distribution.',
+    when: 'Use it to analyze grayscale intensity values.',
+  },
+  {
+    id: 'hist_color',
+    name: 'Color Histogram',
+    kind: 'analysis',
+    description: 'Display Blue, Green, and Red channel histograms.',
+    how: 'The existing endpoint calculates separate channel distributions.',
+    when: 'Use it to compare color-channel distributions.',
+  },
+  {
+    id: 'hist_masked',
+    name: 'Masked Histogram',
+    kind: 'analysis',
+    description: 'Analyze the predefined masked image region.',
+    how: 'The existing endpoint uses the region defined by the Section 05 implementation.',
+    when: 'Use it to examine a selected region rather than the entire image.',
+  },
+  {
+    id: 'hist_16bins',
+    name: '16-Bin Histogram',
+    kind: 'analysis',
+    description: 'Display a grayscale histogram with 16 bins.',
+    how: 'The existing endpoint groups grayscale intensities into 16 bins.',
+    when: 'Use it for a coarser view of intensity distribution.',
+  },
+  {
+    id: 'hist_top_half',
+    name: 'Top-Half Histogram',
+    kind: 'analysis',
+    description: 'Analyze the upper half of the image.',
+    how: 'The existing endpoint calculates a histogram for the top half.',
+    when: 'Use it to compare a specific image region.',
+  },
+  {
+    id: 'cmy',
+    name: 'CMY Color Model',
+    kind: 'analysis',
+    description: 'Visualize the CMY color representation.',
+    how: 'The existing Section 06 endpoint produces the CMY visualization.',
+    when: 'Use it to study subtractive color representation.',
+  },
+  {
+    id: 'cmyk',
+    name: 'CMYK Ink Separations',
+    kind: 'analysis',
+    description: 'Visualize Cyan, Magenta, Yellow, and Black separations.',
+    how: 'The existing Section 06 endpoint produces the CMYK visualization.',
+    when: 'Use it to study printing color channels.',
+  },
+  {
+    id: 'reconstruct',
+    name: 'Reconstructed RGB',
+    kind: 'image',
+    description: 'Reconstruct an RGB image from CMYK channels.',
+    how: 'The existing Section 06 reconstruction endpoint produces the result.',
+    when: 'Use it to examine RGB reconstruction from CMYK.',
+  },
+];
+
+export type PipelineParameters = {
+  threshold: number;
+  width: number;
+  height: number;
+  direction: RotationDirection;
+};
+
+export async function executePipelineOperation(
+  image: Blob,
+  operationId: string,
+  parameters: PipelineParameters
+): Promise<string> {
+  switch (operationId) {
+    case 'quantize_5':
+      return processQuantization(image, 5);
+    case 'quantize_4':
+      return processQuantization(image, 4);
+    case 'quantize_3':
+      return processQuantization(image, 3);
+    case 'quantize_2':
+      return processQuantization(image, 2);
+    case 'quantize_1':
+      return processQuantization(image, 1);
+    case 'grayscale':
+      return processGrayscale(image);
+
+    case 'binary':
+      return processBinary(image, parameters.threshold);
+
+    case 'resize':
+      return processResize(image, parameters.width, parameters.height);
+
+    case 'rotate':
+      return processRotate(image, parameters.direction);
+
+    case 'reconstruct':
+      return processColorModel(image, 'reconstruct');
+
+    case 'cmy':
+    case 'cmyk':
+      return processColorModel(
+        image,
+        operationId as ColorModelOperation
+      );
+
+    default:
+      if (operationId.startsWith('hist_')) {
+        return generateHistogram(
+          image,
+          operationId.slice(5) as HistogramOperation
+        );
+      }
+
+      throw new Error('Unsupported pipeline operation.');
+  }
+}
+
+========== frontend\src\tools\registry.ts ==========
+
+import { section04Tools, type ImageTool } from './section04';
+import { section05Tools } from './section05';
+import { section06Tools } from './section06';
+import { section07Tools } from './section07';
+
+export type ImageSection = {
+  id: string;
+  name: string;
+  tools: ImageTool[];
+};
+
+export const imageSections: ImageSection[] = [
+  {
+    id: '04',
+    name: 'Section 04',
+    tools: section04Tools,
+  },
+  {
+    id: '05',
+    name: 'Section 05',
+    tools: section05Tools,
+  },
+  {
+    id: '06',
+    name: 'Section 06',
+    tools: section06Tools,
+  },
+  { id: '07', name: 'Section 07', tools: section07Tools },
+  ...Array.from({ length: 5 }, (_, index) => {
+    const number = String(index + 8).padStart(2, '0');
+
+    return {
+      id: number,
+      name: `Section ${number}`,
+      tools: [],
+    };
+  }),
+];
+
+========== frontend\src\data\chatbotKnowledge.ts ==========
+
+export interface ChatbotAnswer { text: string; suggestions?: string[]; }
+type Entry = { keys: string[]; en: string; ar: string; group: string };
+const knowledge: Entry[] = [
+  {
+    "keys": [
+      "dejo",
+      "what is dejo",
+      "مشروع ديجو"
+    ],
+    "en": "Dejo is an image-processing web app with an Editor, Pipeline Studio, Art Collection, private My Gallery and Community.",
+    "ar": "ديجو موقع لمعالجة الصور فيه محرر واستوديو عمليات ومجموعة لوحات ومعرض خاص ومجتمع.",
+    "group": "About Dejo"
+  },
+  {
+    "keys": [
+      "section 04",
+      "section 4",
+      "سكشن 4",
+      "سكشن 04"
+    ],
+    "en": "Section 04 covers Grayscale, Binary Threshold, Resize, Rotate, Image Properties and Pixel Information.",
+    "ar": "سكشن 04 يغطي الرمادي والثنائي وتغيير الحجم والدوران وخصائص الصورة والبكسل.",
+    "group": "Explore Sections"
+  },
+  {
+    "keys": [
+      "section 05",
+      "section 5",
+      "سكشن 5",
+      "سكشن 05"
+    ],
+    "en": "Section 05 covers histogram counting, channel distributions, masks, 16 bins, pixel verification and combined analysis.",
+    "ar": "سكشن 05 لتحليل توزيع شدة البكسلات والقنوات والماسك والتحقق من العدد والتحليل الشامل.",
+    "group": "Explore Sections"
+  },
+  {
+    "keys": [
+      "section 06",
+      "section 6",
+      "سكشن 6",
+      "سكشن 06"
+    ],
+    "en": "Section 06 covers CMY, CMYK, channel separation, RGB reconstruction, pixel conversion and accuracy.",
+    "ar": "سكشن 06 لنماذج CMY وCMYK وفصل القنوات وإعادة RGB وقياس الدقة.",
+    "group": "Explore Sections"
+  },
+  {
+    "keys": [
+      "section 07",
+      "section 7",
+      "سكشن 7",
+      "سكشن 07"
+    ],
+    "en": "Section 07 reduces channel precision using NumPy quantization at 1–5 bits.",
+    "ar": "سكشن 07 يقلل مستويات شدة كل قناة باستخدام NumPy من 1 إلى 5 بت.",
+    "group": "Explore Sections"
+  },
+  {
+    "keys": [
+      "section 08",
+      "section 8",
+      "سكشن 8",
+      "سكشن 08"
+    ],
+    "en": "Section 08 is not implemented yet.",
+    "ar": "سكشن 08 لم يتم تنفيذه بعد.",
+    "group": "Explore Sections"
+  },
+  {
+    "keys": [
+      "grayscale",
+      "greyscale",
+      "gray scale",
+      "رمادي"
+    ],
+    "en": "cv2.cvtColor converts BGR to one grayscale channel.",
+    "ar": "cv2.cvtColor تحول BGR لقناة رمادية واحدة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "binary threshold",
+      "threshold",
+      "ثنائي",
+      "عتبة"
+    ],
+    "en": "cv2.threshold sets grayscale pixels above the threshold to 255 and the rest to 0.",
+    "ar": "البكسل الأكبر من العتبة يصبح 255 والباقي صفر باستخدام cv2.threshold.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "resize",
+      "interpolation",
+      "تغيير الحجم"
+    ],
+    "en": "cv2.resize changes width and height; interpolation estimates new pixels.",
+    "ar": "cv2.resize تغير العرض والارتفاع وتستخدم الاستيفاء لحساب البكسلات.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "rotate",
+      "rotation",
+      "دوران"
+    ],
+    "en": "cv2.rotate supports clockwise 90°, counterclockwise 90° and 180°.",
+    "ar": "cv2.rotate تدعم دوران 90 يمين أو يسار و180 درجة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "image properties",
+      "خصائص الصورة"
+    ],
+    "en": "Shows width, height, shape, channels and data type.",
+    "ar": "تعرض العرض والارتفاع والأبعاد والقنوات ونوع البيانات.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "pixel information",
+      "معلومات البكسل"
+    ],
+    "en": "Inspect BGR values at coordinates x,y; NumPy indexes image[y,x].",
+    "ar": "تعرض قيم BGR عند x وy باستخدام image[y,x].",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "histogram",
+      "هيستوجرام",
+      "مدرج تكراري"
+    ],
+    "en": "A histogram counts pixel intensities; 256 bins cover 0–255.",
+    "ar": "الهيستوجرام يحسب تكرار درجات الشدة من 0 إلى 255.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "matplotlib histogram",
+      "plt hist"
+    ],
+    "en": "plt.hist(gray.ravel(), bins=256, range=(0,256)) plots grayscale frequencies.",
+    "ar": "plt.hist ترسم تكرارات الصورة الرمادية بعد تحويلها لمصفوفة أحادية.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "manual histogram",
+      "هيستوجرام يدوي"
+    ],
+    "en": "Nested loops increment a NumPy array of 256 counters for each pixel.",
+    "ar": "حلقتان تمران على البكسلات وتزيدان عداد الشدة المناسب.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "grayscale histogram",
+      "calchist"
+    ],
+    "en": "cv2.calcHist computes 256 grayscale intensity counts.",
+    "ar": "cv2.calcHist تحسب تكرار 256 مستوى رمادي.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "color histogram",
+      "هيستوجرام الالوان"
+    ],
+    "en": "Separate histograms count Blue, Green and Red intensities.",
+    "ar": "هيستوجرام منفصل لكل قناة B وG وR.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "masked histogram",
+      "fixed mask",
+      "ماسك ثابت"
+    ],
+    "en": "The fixed mask selects rows and columns 50:150, clipped by image dimensions.",
+    "ar": "الماسك الثابت يحدد الصفوف والأعمدة 50:150 حسب أبعاد الصورة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "16 bin histogram",
+      "16 bins",
+      "16 bin"
+    ],
+    "en": "Groups 256 intensities into 16 bins of width 16.",
+    "ar": "يجمع 256 درجة في 16 مجموعة عرض كل منها 16.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "top half histogram",
+      "top half",
+      "النصف العلوي"
+    ],
+    "en": "A mask selects the upper half of the image.",
+    "ar": "ماسك يحدد النصف العلوي للصورة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "verify pixel count",
+      "pixel count",
+      "عدد البكسلات"
+    ],
+    "en": "The full histogram sum should equal width × height.",
+    "ar": "مجموع تكرارات الهيستوجرام الكامل يساوي العرض × الارتفاع.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "complete histogram analysis",
+      "تحليل الهيستوجرام الشامل"
+    ],
+    "en": "Combines histogram plots and pixel-count verification in one view.",
+    "ar": "يجمع الرسومات والتحقق من عدد البكسلات في عرض واحد.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "interactive mask selection",
+      "interactive mask",
+      "تحديد منطقة"
+    ],
+    "en": "Drag a rectangle on the image and apply to analyze that region.",
+    "ar": "حددي مستطيلا على الصورة ثم Apply لتحليل المنطقة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "rgb",
+      "bgr"
+    ],
+    "en": "RGB is additive Red, Green, Blue; OpenCV normally reads BGR.",
+    "ar": "RGB نموذج ضوئي أحمر وأخضر وأزرق وOpenCV تقرأ BGR.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "cmy color model",
+      "cmy"
+    ],
+    "en": "For normalized RGB: C=1-R, M=1-G, Y=1-B.",
+    "ar": "بعد التطبيع: C=1-R وM=1-G وY=1-B.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "cmy split channels",
+      "cmy split"
+    ],
+    "en": "cv2.split separates Cyan, Magenta and Yellow.",
+    "ar": "cv2.split تفصل قنوات السماوي والأرجواني والأصفر.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "cmy merge channels",
+      "cmy merge"
+    ],
+    "en": "cv2.merge combines the three CMY channels.",
+    "ar": "cv2.merge تجمع قنوات CMY الثلاث.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "cmyk ink separations",
+      "cmyk"
+    ],
+    "en": "K=1-max(R,G,B); C=(1-R-K)/(1-K+epsilon), similarly M and Y.",
+    "ar": "K=1-max(R,G,B) وتحسب C وM وY بعد طرح الأسود والقسمة على 1-K مع epsilon.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "reconstructed rgb",
+      "reconstruct rgb",
+      "reconstruction"
+    ],
+    "en": "RGB is reconstructed using 255 × (1-CMY) × (1-K), rounded to uint8.",
+    "ar": "إعادة RGB بضرب 255 في (1-CMY) وفي (1-K) ثم التقريب.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "single pixel cmyk converter",
+      "pixel cmyk",
+      "rgb to cmyk",
+      "color picker"
+    ],
+    "en": "Enter RGB values 0–255 or select a color; the converter returns normalized CMYK.",
+    "ar": "ادخلي RGB من 0 إلى 255 أو اختاري اللون لتحويله إلى CMYK مطبع.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "complete color model analysis",
+      "تحليل الالوان الشامل"
+    ],
+    "en": "Displays the original, CMY representations, CMYK separations and reconstructed RGB together.",
+    "ar": "يجمع الأصل وتمثيلات CMY وفصل CMYK وإعادة RGB.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "reconstruction accuracy",
+      "mae",
+      "دقة الاسترجاع"
+    ],
+    "en": "Compares original and reconstructed pixels using mean absolute error, maximum error and exact pixel matches.",
+    "ar": "يقارن الأصل والمعاد بمتوسط الخطأ المطلق وأكبر خطأ والبكسلات المتطابقة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "quantization",
+      "quantize",
+      "تكميم"
+    ],
+    "en": "Quantization reduces channel intensity levels to at most 2^bits using linspace, digitize and vectorize.",
+    "ar": "التكميم يقلل مستويات الشدة لكل قناة إلى 2 أس عدد البتات باستخدام NumPy.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "bit depth",
+      "عمق اللون"
+    ],
+    "en": "Bit depth determines the number of possible levels: 2^bits.",
+    "ar": "عدد البتات يحدد عدد المستويات الممكنة: 2 أس عدد البتات.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "compare all bit depths",
+      "مقارنة البتات"
+    ],
+    "en": "Compares original and 5, 4, 3, 2, 1-bit results in one view.",
+    "ar": "يعرض الأصل ونتائج 5 و4 و3 و2 و1 بت معا.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "quantization information and levels",
+      "quantization information levels",
+      "quantization levels"
+    ],
+    "en": "Shows levels derived from the image maximum using np.linspace.",
+    "ar": "يعرض المستويات المحسوبة من أكبر قيمة بالصورة باستخدام np.linspace.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "linspace"
+    ],
+    "en": "np.linspace(0, image.max(), 2**bits) creates evenly spaced levels.",
+    "ar": "تنشئ مستويات متساوية المسافات من صفر لأكبر قيمة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "digitize"
+    ],
+    "en": "np.digitize assigns each intensity a bin index; the code subtracts 1 to index the levels.",
+    "ar": "تحدد رقم المجموعة لكل شدة ثم نطرح 1 للوصول لفهرس المستوى.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "vectorize"
+    ],
+    "en": "np.vectorize applies the level lookup to each index; it is not necessarily faster than loops.",
+    "ar": "تطبق دالة اختيار المستوى على كل فهرس وليست بالضرورة أسرع من الحلقات.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "1 bit dark",
+      "why does 1 bit quantization look dark",
+      "1 bit quantization dark",
+      "التكميم اسود"
+    ],
+    "en": "With two levels [0,max], only values equal to the global maximum map to max; most others become zero.",
+    "ar": "مع مستويين صفر وأكبر قيمة، معظم القيم تصبح صفر إلا القيم المساوية لأكبر قيمة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "rgb and cmyk",
+      "rgb vs cmyk",
+      "فرق rgb cmyk"
+    ],
+    "en": "RGB adds light; CMYK models subtractive printing inks.",
+    "ar": "RGB يجمع الضوء بينما CMYK يمثل أحبار الطباعة الطارحة.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "manual and opencv histogram",
+      "manual vs opencv histogram"
+    ],
+    "en": "Both count intensities; manual uses loops, OpenCV uses calcHist.",
+    "ar": "الاثنان يحسبان التكرارات لكن اليدوي يستخدم حلقات وOpenCV تستخدم calcHist.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "1 bit quantization",
+      "1 bit",
+      "1 بت"
+    ],
+    "en": "1-bit quantization uses 2 nominal levels per channel. The PNG remains uint8.",
+    "ar": "التكميم 1 بت يستخدم 2 مستوى محتملا لكل قناة ويظل ملف PNG من نوع uint8.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "2 bit quantization",
+      "2 bit",
+      "2 بت"
+    ],
+    "en": "2-bit quantization uses 4 nominal levels per channel. The PNG remains uint8.",
+    "ar": "التكميم 2 بت يستخدم 4 مستوى محتملا لكل قناة ويظل ملف PNG من نوع uint8.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "3 bit quantization",
+      "3 bit",
+      "3 بت"
+    ],
+    "en": "3-bit quantization uses 8 nominal levels per channel. The PNG remains uint8.",
+    "ar": "التكميم 3 بت يستخدم 8 مستوى محتملا لكل قناة ويظل ملف PNG من نوع uint8.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "4 bit quantization",
+      "4 bit",
+      "4 بت"
+    ],
+    "en": "4-bit quantization uses 16 nominal levels per channel. The PNG remains uint8.",
+    "ar": "التكميم 4 بت يستخدم 16 مستوى محتملا لكل قناة ويظل ملف PNG من نوع uint8.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "5 bit quantization",
+      "5 bit",
+      "5 بت"
+    ],
+    "en": "5-bit quantization uses 32 nominal levels per channel. The PNG remains uint8.",
+    "ar": "التكميم 5 بت يستخدم 32 مستوى محتملا لكل قناة ويظل ملف PNG من نوع uint8.",
+    "group": "Learn Multimedia"
+  },
+  {
+    "keys": [
+      "editor and pipeline studio",
+      "editor vs pipeline",
+      "فرق editor pipeline"
+    ],
+    "en": "Editor applies individual tools; Pipeline Studio chains operations.",
+    "ar": "المحرر لأداة منفردة والاستوديو لسلسلة عمليات.",
+    "group": "How to Use Dejo"
+  },
+  {
+    "keys": [
+      "editor",
+      "image editor",
+      "محرر"
+    ],
+    "en": "Upload an image, select a section and tool, set parameters and Apply.",
+    "ar": "ارفعي الصورة واختاري السكشن والأداة والإعدادات ثم Apply.",
+    "group": "How to Use Dejo"
+  },
+  {
+    "keys": [
+      "pipeline studio",
+      "pipeline",
+      "بايبلاين"
+    ],
+    "en": "Add operations in order and run the workflow. Image operations transform the working image; analysis operations visualize it.",
+    "ar": "ضيفي العمليات بالترتيب وشغليها. عمليات الصور تغير الصورة والتحليل يعرض معلوماتها.",
+    "group": "How to Use Dejo"
+  },
+  {
+    "keys": [
+      "before after",
+      "comparison",
+      "قبل وبعد"
+    ],
+    "en": "Compare the original and processed image side by side for supported operations.",
+    "ar": "قارني الأصل والنتيجة بجانب بعض للعمليات المدعومة.",
+    "group": "How to Use Dejo"
+  },
+  {
+    "keys": [
+      "art collection",
+      "artworks",
+      "لوحات"
+    ],
+    "en": "Choose an artwork and open it in Editor or Pipeline Studio.",
+    "ar": "اختاري لوحة وافتحيها في المحرر أو الاستوديو.",
+    "group": "How to Use Dejo"
+  },
+  {
+    "keys": [
+      "my gallery",
+      "save image",
+      "private",
+      "حفظ",
+      "خاص"
+    ],
+    "en": "Sign in and save a result to My Gallery. It remains private until published.",
+    "ar": "سجلي الدخول واحفظي النتيجة في My Gallery وتظل خاصة حتى النشر.",
+    "group": "How to Use Dejo"
+  },
+  {
+    "keys": [
+      "community",
+      "publish",
+      "likes",
+      "نشر",
+      "لايك"
+    ],
+    "en": "Publish a saved image to Community; users can like posts. Comments are not supported.",
+    "ar": "انشري صورة محفوظة للمجتمع ويمكن الإعجاب بها. لا توجد تعليقات.",
+    "group": "How to Use Dejo"
+  },
+  {
+    "keys": [
+      "login",
+      "register",
+      "profile",
+      "account",
+      "تسجيل",
+      "حساب"
+    ],
+    "en": "Register or sign in to access personal gallery and profile features.",
+    "ar": "أنشئي حسابا أو سجلي الدخول للوصول للمعرض الشخصي والبروفايل.",
+    "group": "How to Use Dejo"
+  },
+  {
+    "keys": [
+      "upload error",
+      "invalid image",
+      "رفع الصورة مش شغال"
+    ],
+    "en": "Try a valid PNG or JPEG and check the backend is running.",
+    "ar": "جربي PNG أو JPEG صالح وتأكدي أن الباك إند يعمل.",
+    "group": "Troubleshooting"
+  },
+  {
+    "keys": [
+      "backend error",
+      "failed to fetch",
+      "network error",
+      "السيرفر"
+    ],
+    "en": "Check the backend terminal, API address and browser network errors.",
+    "ar": "راجعي تيرمنال الباك إند وعنوان API وأخطاء الشبكة.",
+    "group": "Troubleshooting"
+  },
+  {
+    "keys": [
+      "chatbot",
+      "assistant",
+      "artificial intelligence",
+      "ai",
+      "شات بوت",
+      "ذكاء اصطناعي"
+    ],
+    "en": "Dejo Assistant is a rule-based TypeScript chatbot using local knowledge, normalized text and weighted keyword matching. No external AI API is used.",
+    "ar": "مساعد ديجو قائم على قواعد مكتوبة بـTypeScript وقاعدة معرفة محلية وتطبيع النص وترجيح الكلمات دون API ذكاء اصطناعي.",
+    "group": "About Dejo"
+  },
+  {
+    "keys": [
+      "technology",
+      "programming language",
+      "architecture",
+      "لغة البرمجة"
+    ],
+    "en": "React and TypeScript power the frontend; Python, FastAPI, OpenCV and NumPy handle image processing. The chatbot itself runs in the frontend.",
+    "ar": "React وTypeScript للواجهة وPython وFastAPI وOpenCV وNumPy للمعالجة. الشات بوت يعمل في الواجهة.",
+    "group": "About Dejo"
+  }
+];
+export const chatbotTopics = ['Learn Multimedia','Explore Sections','How to Use Dejo','Troubleshooting','About Dejo'];
+function normalize(s: string): string {
+ return s.toLowerCase().normalize('NFKC').replace(/[\u064b-\u065f\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+}
+function distance(a: string,b: string): number {
+ let prev = Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=1;i<=a.length;i++){const next=[i]; for(let j=1;j<=b.length;j++) next[j]=Math.min(next[j-1]+1,prev[j]+1,prev[j-1]+Number(a[i-1]!==b[j-1])); prev=next;} return prev[b.length];
+}
+export function getChatbotAnswer(message: string): ChatbotAnswer {
+ const q=normalize(message), arabic=/[\u0600-\u06ff]/.test(message), words=q.split(' ');
+ const topic=chatbotTopics.find(t=>normalize(t)===q);
+ if(topic) return {text:arabic?'اختاري سؤالا:':'Choose a question:',suggestions:knowledge.filter(e=>e.group===topic).map(e=>e.keys[0])};
+ if(['hi','hello','hey','السلام عليكم','اهلا'].map(normalize).includes(q)) return {text:arabic?'اهلا! اختاري موضوعا.':'Hello! Choose a topic.',suggestions:chatbotTopics};
+ let best: Entry | undefined; let score=0;
+ for(const entry of knowledge){for(const raw of entry.keys){const k=normalize(raw), tokens=k.split(' '); let n=0;
+ if(q===k) n=1000+k.length; else if((' '+q+' ').includes(' '+k+' ')) n=100+tokens.length*25+k.length;
+ else if(tokens.length===1 && k.length>=5 && words.some(w=>Math.abs(w.length-k.length)<=1 && distance(w,k)<=1)) n=30+k.length;
+ if(n>score){score=n;best=entry;}}}
+ if(best) return {text:arabic?best.ar:best.en,suggestions:knowledge.filter(e=>e.group===best.group&&e!==best).slice(0,3).map(e=>arabic?(e.keys.find(k=>/[\u0600-\u06ff]/.test(k))||e.keys[0]):e.keys[0])};
+ return {text:arabic?'لم أجد إجابة مؤكدة. اختاري موضوعا من القائمة.':'I could not find a matching answer. Choose a topic below.',suggestions:chatbotTopics};
+}
+
+========== frontend\src\components\DejoChatbot.tsx ==========
+
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+
+import {
+  getChatbotAnswer,
+  chatbotTopics,
+} from '../data/chatbotKnowledge';
+
+import '../styles/chatbot.css';
+
+type ChatMessage = {
+  id: number;
+  role: 'assistant' | 'user';
+  text: string;
+  suggestions?: string[];
+};
+
+const welcomeMessage: ChatMessage = {
+  id: 1,
+  role: 'assistant',
+  text:
+    'Welcome to Dejo Assistant! Ask about Sections 04–07 or Dejo. English and Arabic supported.',
+  suggestions: chatbotTopics,
+};
+
+export default function DejoChatbot() {
+  const [open, setOpen] = useState(false);
+  const [input, setInput] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    welcomeMessage,
+  ]);
+
+  const nextId = useRef(2);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      inputRef.current?.focus();
+      bottomRef.current?.scrollIntoView({
+        behavior: 'smooth',
+      });
+    }
+  }, [open, messages]);
+
+  function sendMessage(value: string) {
+    const text = value.trim();
+
+    if (!text) return;
+
+    const userMessage: ChatMessage = {
+      id: nextId.current++,
+      role: 'user',
+      text,
+    };
+
+    const response = getChatbotAnswer(text);
+
+    const assistantMessage: ChatMessage = {
+      id: nextId.current++,
+      role: 'assistant',
+      text: response.text,
+      suggestions: response.suggestions,
+    };
+
+    setMessages((previous) => [
+      ...previous,
+      userMessage,
+      assistantMessage,
+    ]);
+
+    setInput('');
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    sendMessage(input);
+  }
+
+  return (
+    <div className="dejo-chatbot">
+      {open && (
+        <section
+          className="dejo-chat-window"
+          aria-label="Dejo Assistant"
+        >
+          <header className="dejo-chat-header">
+            <div>
+              <strong>Dejo Assistant</strong>
+              <span>Image Processing & Dejo Guide</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close assistant"
+            >
+              ×
+            </button>
+          </header>
+
+          <div className="dejo-chat-messages">
+            {messages.map((message) => (
+              <div
+                key={message.id}
+                className={`dejo-chat-message ${message.role}`}
+              >
+                <p dir="auto">{message.text}</p>
+
+                {message.role === 'assistant' &&
+                  message.suggestions &&
+                  message.suggestions.length > 0 && (
+                    <div className="dejo-chat-suggestions">
+                      {message.suggestions.map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          onClick={() => sendMessage(suggestion)}
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+              </div>
+            ))}
+
+            <div ref={bottomRef} />
+          </div>
+
+          <form
+            className="dejo-chat-form"
+            onSubmit={handleSubmit}
+          >
+            <input
+              ref={inputRef}
+              type="text"
+              value={input}
+              onChange={(event) =>
+                setInput(event.target.value)
+              }
+              dir="auto"
+              placeholder="Ask Dejo / اسأل ديجو"
+              maxLength={300}
+              aria-label="Your question"
+            />
+
+            <button
+              type="submit"
+              disabled={!input.trim()}
+            >
+              Send
+            </button>
+          </form>
+        </section>
+      )}
+
+      <button
+        type="button"
+        className="dejo-chat-launcher"
+        onClick={() => setOpen((previous) => !previous)}
+        aria-label={
+          open ? 'Close Dejo Assistant' : 'Open Dejo Assistant'
+        }
+        aria-expanded={open}
+      >
+        {open ? '×' : '✦'}
+        <span>{open ? 'Close' : 'Ask Dejo'}</span>
+      </button>
+    </div>
+  );
+}
+
+========== frontend\src\services\api.ts ==========
+
+const API_BASE_URL = 'http://127.0.0.1:8000';
+
+export type ImageProperties = {
+  shape: number[];
+  width: number;
+  height: number;
+  channels: number;
+  dtype: string;
+  size: number;
+  first_pixel: {
+    blue?: number;
+    green?: number;
+    red?: number;
+    value?: number;
+  };
+};
+
+export type PixelInformation = {
+  x: number;
+  y: number;
+  blue?: number;
+  green?: number;
+  red?: number;
+  value?: number;
+};
+
+export type RotationDirection =
+  | 'clockwise'
+  | '180'
+  | 'counterclockwise';
+
+function createFormData(
+  image: Blob,
+  parameters: Record<string, string | number> = {}
+): FormData {
+  const formData = new FormData();
+
+  formData.append('file', image, 'image.png');
+
+  Object.entries(parameters).forEach(([key, value]) => {
+    formData.append(key, String(value));
+  });
+
+  return formData;
+}
+
+async function request(
+  image: Blob,
+  endpoint: string,
+  parameters: Record<string, string | number> = {}
+): Promise<Response> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/process/${endpoint}`,
+    {
+      method: 'POST',
+      body: createFormData(image, parameters),
+    }
+  );
+
+  if (!response.ok) {
+    let message = 'Image processing failed.';
+
+    try {
+      const data = await response.json();
+
+      if (typeof data.detail === 'string') {
+        message = data.detail;
+      }
+    } catch {
+      // Keep default error message.
+    }
+
+    throw new Error(message);
+  }
+
+  return response;
+}
+
+async function processImage(
+  image: Blob,
+  endpoint: string,
+  parameters: Record<string, string | number> = {}
+): Promise<string> {
+  const response = await request(
+    image,
+    endpoint,
+    parameters
+  );
+
+  const blob = await response.blob();
+
+  return URL.createObjectURL(blob);
+}
+
+export function processGrayscale(
+  image: Blob
+): Promise<string> {
+  return processImage(image, 'grayscale');
+}
+
+export function processBinary(
+  image: Blob,
+  threshold: number
+): Promise<string> {
+  return processImage(image, 'binary', {
+    threshold,
+  });
+}
+
+export function processResize(
+  image: Blob,
+  width: number,
+  height: number
+): Promise<string> {
+  return processImage(image, 'resize', {
+    width,
+    height,
+  });
+}
+
+export function processRotate(
+  image: Blob,
+  direction: RotationDirection
+): Promise<string> {
+  return processImage(image, 'rotate', {
+    direction,
+  });
+}
+
+export async function getImageProperties(
+  image: Blob
+): Promise<ImageProperties> {
+  const response = await request(image, 'properties');
+
+  return response.json();
+}
+
+export async function getPixelInformation(
+  image: Blob,
+  x: number,
+  y: number
+): Promise<PixelInformation> {
+  const response = await request(image, 'pixel', {
+    x,
+    y,
+  });
+
+  return response.json();
+}
+
+export function processDisplay(
+  image: Blob
+): Promise<string> {
+  return processImage(image, 'display');
+}
+
+========== frontend\src\services\analysisTools.ts ==========
+
+import { generateHistogram, verifyHistogramPixels, type HistogramOperation } from './histogramApi';
+import { processColorModel, type ColorModelOperation } from './colorModelsApi';
+import { processQuantization } from './quantizationApi';
+
+type Card = { title: string; url?: string; text?: string[] };
+async function load(url: string): Promise<HTMLImageElement> {
+  const img = new Image(); img.src = url; await img.decode(); return img;
+}
+async function sheet(image: Blob, columns: number, build: (original: string, add: (title: string, result: Promise<string>) => Promise<void>, cards: Card[]) => Promise<void>): Promise<string> {
+  const original = URL.createObjectURL(image); const urls = [original]; const cards: Card[] = [{title:'Original Image',url:original}];
+  try {
+    await build(original, async (title,result)=>{const url=await result; urls.push(url); cards.push({title,url});}, cards);
+    const canvas=document.createElement('canvas'); const w=760,h=490; canvas.width=w*columns; canvas.height=h*Math.ceil(cards.length/columns);
+    const ctx=canvas.getContext('2d'); if(!ctx) throw new Error('Canvas unavailable.');
+    ctx.fillStyle='#F4F7FB';ctx.fillRect(0,0,canvas.width,canvas.height);
+    for (let i=0;i<cards.length;i++) {const card=cards[i];const x=(i%columns)*w,y=Math.floor(i/columns)*h;ctx.fillStyle='#fff';ctx.fillRect(x+8,y+8,w-16,h-16);ctx.fillStyle='#141B27';ctx.font='bold 24px Arial';ctx.fillText(card.title,x+24,y+40);if(card.url){const img=await load(card.url);const scale=Math.min((w-40)/img.width,(h-75)/img.height);const iw=img.width*scale,ih=img.height*scale;ctx.drawImage(img,x+(w-iw)/2,y+55+(h-75-ih)/2,iw,ih);}else{ctx.font='24px Arial';card.text?.forEach((line,j)=>ctx.fillText(line,x+24,y+100+j*40));}}
+    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('PNG export failed.')),'image/png'));return URL.createObjectURL(blob);
+  } finally {urls.forEach(url=>URL.revokeObjectURL(url));}
+}
+export function completeHistogram(image: Blob) {return sheet(image,3,async (_original,add,cards)=>{const methods: [HistogramOperation,string][]=[['matplotlib','Matplotlib'],['manual','Manual Counting'],['grayscale','OpenCV Grayscale'],['color','Color Histogram'],['masked','Fixed Mask'],['16bins','16 Bins'],['top_half','Top Half']];for(const [op,title] of methods) await add(title,generateHistogram(image,op));const v=await verifyHistogramPixels(image);cards.push({title:'Pixel Count Verification',text:[`Histogram: ${v.histogram_pixels}`,`Image: ${v.image_pixels}`,v.match?'MATCH':'NOT MATCHED']});});}
+export function completeColor(image: Blob) {return sheet(image,2,async (_original,add)=>{const methods:[ColorModelOperation,string][]=[['cmy','CMY Color Model'],['cmy_split','CMY Split Channels'],['cmy_merge','CMY Merge Channels'],['cmyk','CMYK Ink Separations'],['reconstruct','Reconstructed RGB']];for(const [op,title] of methods) await add(title,processColorModel(image,op));});}
+export function completeQuantization(image: Blob) {return sheet(image,3,async (_original,add)=>{for(const bits of [5,4,3,2,1]) await add(`${bits}-bit / ${2**bits} nominal levels`,processQuantization(image,bits));});}
+async function info(image:Blob,path:string){const body=new FormData();body.append('file',image,'image.png');const response=await fetch(`http://127.0.0.1:8000/api/${path}`,{method:'POST',body});if(!response.ok)throw new Error('Analysis failed.');return response.json();}
+export async function quantizationInfo(image:Blob):Promise<string>{const data=await info(image,'quantization/info/levels');return [`Image maximum: ${data.maximum}`,...[5,4,3,2,1].map(b=>`${b}-bit (${2**b} nominal levels): ${data.levels[b].join(', ')}`),'PNG output remains 8-bit per channel. Levels are integer output values; not all need occur.'].join('\n');}
+export async function reconstructionAccuracy(image:Blob):Promise<string>{const d=await info(image,'color-models/info/accuracy');return `Mean absolute channel error: ${d.mae.toFixed(6)}\nMaximum channel error: ${d.max_error}\nExactly matching pixels: ${d.exact_pixels} / ${d.pixels}`;}

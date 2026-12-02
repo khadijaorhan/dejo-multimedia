@@ -1,0 +1,39 @@
+.my-gallery-page{min-height:calc(100vh - 76px);background:var(--background);color:var(--text);padding:64px 5% 100px}
+.my-gallery-container{max-width:1280px;margin:auto}.my-gallery-header{display:flex;align-items:center;justify-content:space-between;gap:25px;margin-bottom:40px}
+.my-gallery-kicker{color:var(--accent);font-size:11px;font-weight:700;letter-spacing:2px}.my-gallery-header h1{font-family:'Playfair Display',serif;font-size:clamp(38px,5vw,62px);font-weight:500;margin:13px 0}.my-gallery-header p,.my-gallery-modal-header p{color:var(--muted);font-size:14px;line-height:1.7}
+.my-gallery-primary{display:inline-flex;align-items:center;justify-content:center;padding:13px 22px;border-radius:9px;background:var(--accent);color:white;text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
+.my-gallery-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:22px}.my-gallery-card{overflow:hidden;background:var(--surface);border:1px solid var(--border);border-radius:13px}.my-gallery-cover{width:100%;height:220px;padding:14px;background:var(--surface-secondary);border:0;cursor:pointer}.my-gallery-cover img{width:100%;height:100%;object-fit:contain}.my-gallery-card-body{padding:20px}.my-gallery-card-body h2{font-size:17px;margin:0 0 7px;overflow-wrap:anywhere}.my-gallery-card-body p{color:var(--accent);font-size:12px;margin:0 0 10px}.my-gallery-card-body small{color:var(--muted);font-size:11px}.my-gallery-card-actions{display:flex;gap:10px;margin-top:18px}.my-gallery-card-actions button{flex:1;padding:10px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface-secondary);color:var(--text);font-size:12px;cursor:pointer}.my-gallery-card-actions .my-gallery-danger{color:#bf5151}.my-gallery-card-actions button:disabled{opacity:.5;cursor:not-allowed}
+.my-gallery-empty{text-align:center;padding:85px 20px;border:1px dashed var(--border);border-radius:14px;color:var(--muted)}.my-gallery-empty h2{color:var(--text);font-family:'Playfair Display',serif;font-size:30px;font-weight:500}.my-gallery-empty .my-gallery-primary{margin-top:18px}.my-gallery-error{padding:14px;border:1px solid #c85c5c;border-radius:9px;color:#c85c5c}
+.my-gallery-overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:24px;background:rgba(8,13,22,.76)}.my-gallery-modal{width:min(100%,1100px);max-height:90vh;overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:16px;padding:28px}.my-gallery-modal-header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:24px}.my-gallery-modal-header h2{margin:9px 0;font-size:27px}.my-gallery-close{border:1px solid var(--border);border-radius:9px;background:var(--surface-secondary);color:var(--text);font-size:24px;width:38px;height:38px;cursor:pointer}.my-gallery-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.my-gallery-comparison figure{margin:0;padding:16px;background:var(--surface-secondary);border:1px solid var(--border);border-radius:11px}.my-gallery-comparison figcaption{font-size:13px;font-weight:700;color:var(--accent);margin-bottom:13px}.my-gallery-comparison img{width:100%;height:min(50vh,430px);object-fit:contain}
+@media(max-width:700px){.my-gallery-header{align-items:flex-start;flex-direction:column}.my-gallery-comparison{grid-template-columns:1fr}.my-gallery-page{padding:45px 16px}.my-gallery-modal{padding:18px}}
+
+.my-gallery-publish-status{display:block;margin:8px 0;color:var(--accent);font-size:12px;font-weight:700}
+.my-gallery-card-actions{flex-wrap:wrap}.my-gallery-card-actions button{min-width:85px}
+/* Pipeline Studio links inside My Gallery */
+.my-gallery-card-actions .my-gallery-pipeline-link,
+.my-gallery-pipeline-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  color: var(--text);
+  background: var(--surface-secondary);
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.my-gallery-card-actions .my-gallery-pipeline-link:hover,
+.my-gallery-pipeline-actions a:hover {
+  background: var(--accent);
+  color: var(--background);
+}
+.my-gallery-pipeline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 0 4px;
+}
+

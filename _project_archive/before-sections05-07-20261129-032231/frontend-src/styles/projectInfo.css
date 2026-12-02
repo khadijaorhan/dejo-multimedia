@@ -1,0 +1,22 @@
+.dejo-project-info { position: fixed; left: 24px; bottom: 24px; z-index: 9998; }
+.dejo-project-info-button {
+  display: grid; place-items: center; width: 46px; height: 46px;
+  border: 1px solid var(--border); border-radius: 50%;
+  background: var(--surface); color: var(--accent);
+  box-shadow: 0 8px 25px rgba(20, 27, 39, .15);
+  font-size: 27px; cursor: pointer;
+}
+.dejo-project-info-button:hover { background: var(--surface-secondary); }
+.dejo-project-info-panel {
+  width: min(350px, calc(100vw - 24px)); max-height: min(450px, calc(100dvh - 100px));
+  overflow-y: auto; margin-bottom: 12px; padding: 18px;
+  border: 1px solid var(--border); border-radius: 16px;
+  background: var(--surface); color: var(--text);
+  box-shadow: 0 15px 45px rgba(20, 27, 39, .2);
+  font-size: 13px; line-height: 1.6;
+}
+.dejo-project-info-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.dejo-project-info-header strong { font-size: 17px; }
+.dejo-project-info-header button { background: transparent; color: var(--text); border: 0; font-size: 25px; }
+.dejo-project-info-panel p { margin: 0 0 10px; }
+@media (max-width: 480px) { .dejo-project-info { left: 12px; bottom: 12px; } }

@@ -1,0 +1,28 @@
+import type { ImageTool } from './section04';
+
+export const section06Tools: ImageTool[] = [
+  {
+    id: 'cmy',
+    name: 'CMY Color Model',
+    description: 'Convert RGB colors to the subtractive CMY color model.',
+    available: true,
+  },
+  {
+    id: 'cmyk',
+    name: 'CMYK Ink Separations',
+    description: 'Display Cyan, Magenta, Yellow, and Black ink channels.',
+    available: true,
+  },
+  {
+    id: 'reconstruct',
+    name: 'Reconstructed RGB',
+    description: 'Reconstruct the RGB image from its CMYK channels.',
+    available: true,
+  },
+  {
+    id: 'pixel_cmyk',
+    name: 'Single-Pixel CMYK Converter',
+    description: 'Convert one RGB pixel to normalized CMYK values.',
+    available: true,
+  },
+];

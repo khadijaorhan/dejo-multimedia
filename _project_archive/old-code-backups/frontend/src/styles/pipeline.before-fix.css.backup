@@ -1,0 +1,128 @@
+/* =========================================
+   PIPELINE STUDIO - THEME FIX
+   ========================================= */
+
+.pipeline-page {
+  background: var(--background);
+  color: var(--text);
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.pipeline-heading h1,
+.pipeline-empty strong,
+.pipeline-parameters h2,
+.pipeline-history-heading h2 {
+  color: var(--text);
+}
+
+.pipeline-heading p,
+.pipeline-parameters p,
+.pipeline-history-heading span,
+.pipeline-history-empty,
+.pipeline-history-item small {
+  color: var(--muted);
+}
+
+.pipeline-toolbar,
+.pipeline-main,
+.pipeline-history {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.pipeline-tool {
+  background: var(--surface-secondary);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.pipeline-tool.active,
+.pipeline-tool:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.pipeline-preview {
+  background: var(--surface-secondary);
+  border-color: var(--border);
+}
+
+.pipeline-parameters {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.pipeline-parameters input,
+.pipeline-parameters select {
+  background: var(--surface-secondary);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.pipeline-controls button,
+.pipeline-export-actions button,
+.pipeline-learn-button,
+.pipeline-editor-link {
+  background: var(--surface-secondary);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.pipeline-apply-button {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.pipeline-history-item {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.pipeline-history-item span {
+  color: var(--text);
+}
+
+.pipeline-history-item.selected {
+  background: var(--surface-secondary);
+  border: 2px solid var(--accent);
+}
+
+.pipeline-history-item.selected span {
+  color: var(--text);
+}
+
+.pipeline-history-item img {
+  background: var(--surface-secondary);
+}
+
+.pipeline-info {
+  background: var(--surface-secondary);
+  color: var(--text);
+}
+
+.pipeline-info h3,
+.pipeline-info strong {
+  color: var(--text);
+}
+
+.pipeline-comparison span,
+.pipeline-eyebrow {
+  color: var(--accent);
+}
+
+.pipeline-export-actions button:last-child {
+  background: #141b27;
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .pipeline-export-actions button:last-child {
+  background: #496b9b;
+}
+
+:root[data-theme='dark'] .pipeline-tool.active,
+:root[data-theme='dark'] .pipeline-tool:hover,
+:root[data-theme='dark'] .pipeline-apply-button {
+  color: #0d1117;
+}

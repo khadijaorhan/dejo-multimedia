@@ -1,0 +1,721 @@
+﻿DEJO AUTH - CURRENT PROJECT FILES
+
+
+========== .\frontend\src\pages\Login.tsx ==========
+function Login() {
+  return <h1>Login to Dejo</h1>;
+}
+
+export default Login;
+
+
+========== .\frontend\src\pages\Register.tsx ==========
+function Register() {
+  return <h1>Create Your Account</h1>;
+}
+
+export default Register;
+
+
+========== .\frontend\src\pages\MyGallery.tsx ==========
+function MyGallery() {
+  return <h1>My Gallery</h1>;
+}
+
+export default MyGallery;
+
+
+========== .\frontend\src\pages\Profile.tsx ==========
+function Profile() {
+  return <h1>My Profile</h1>;
+}
+
+export default Profile;
+
+
+========== .\frontend\src\components\Navbar.tsx ==========
+import { useEffect, useState } from 'react';
+import { NavLink, Link } from 'react-router-dom';
+
+import Logo from './Logo';
+
+import '../styles/brand.css';
+
+type Theme = 'light' | 'dark';
+
+function getInitialTheme(): Theme {
+  const savedTheme = localStorage.getItem('dejo-theme');
+
+  if (savedTheme === 'light' || savedTheme === 'dark') {
+    return savedTheme;
+  }
+
+  return 'light';
+}
+
+function Navbar() {
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('dejo-theme', theme);
+  }, [theme]);
+
+  function toggleTheme() {
+    setTheme((currentTheme) =>
+      currentTheme === 'light' ? 'dark' : 'light'
+    );
+  }
+
+  return (
+    <header className="dejo-navbar">
+      <Logo />
+
+      <nav className="navbar-links" aria-label="Main navigation">
+        <NavLink to="/" end>
+          Home
+        </NavLink>
+
+        <NavLink to="/editor">
+          Editor
+        </NavLink>
+
+        <NavLink to="/gallery">
+          Gallery
+        </NavLink>
+
+        <NavLink to="/my-gallery">
+          My Gallery
+        </NavLink>
+      </nav>
+
+      <div className="navbar-actions">
+        <button
+          type="button"
+          className="theme-button"
+          onClick={toggleTheme}
+          title={
+            theme === 'light'
+              ? 'Switch to Dark Mode'
+              : 'Switch to Light Mode'
+          }
+          aria-label={
+            theme === 'light'
+              ? 'Switch to Dark Mode'
+              : 'Switch to Light Mode'
+          }
+        >
+          {theme === 'light' ? 'â˜¾' : 'â˜€'}
+        </button>
+
+        <Link
+          to="/profile"
+          className="profile-button"
+          title="My Profile"
+          aria-label="My Profile"
+        >
+          â—‰
+        </Link>
+      </div>
+    </header>
+  );
+}
+
+export default Navbar;
+
+
+========== .\frontend\src\styles\global.css ==========
+
+
+========== .\frontend\src\styles\brand.css ==========
+/* NAVBAR */
+
+.dejo-navbar {
+  min-height: 76px;
+  padding: 0 5%;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+
+  background: var(--navbar-background);
+  border-bottom: 1px solid var(--border);
+
+  color: var(--text);
+
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease;
+}
+
+/* LOGO */
+
+.dejo-logo {
+  display: inline-flex;
+  align-items: center;
+
+  flex-shrink: 0;
+
+  color: var(--logo-color);
+  text-decoration: none;
+}
+
+.logo-english {
+  font-family: 'Playfair Display', serif;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -1px;
+
+  color: var(--logo-color);
+}
+
+/* NAVIGATION */
+
+.navbar-links {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+
+.navbar-links a {
+  position: relative;
+
+  padding: 28px 0;
+
+  color: var(--muted);
+
+  font-size: 13px;
+  font-weight: 500;
+
+  transition: color 0.2s ease;
+}
+
+.navbar-links a:hover,
+.navbar-links a.active {
+  color: var(--text);
+}
+
+.navbar-links a.active::after {
+  content: '';
+
+  position: absolute;
+  bottom: 0;
+  left: 0;
+
+  width: 100%;
+  height: 2px;
+
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+/* ACTION BUTTONS */
+
+.navbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.theme-button,
+.profile-button {
+  width: 38px;
+  height: 38px;
+
+  display: grid;
+  place-items: center;
+
+  background: var(--surface-secondary);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+
+  color: var(--text);
+
+  text-decoration: none;
+  font-size: 20px;
+
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.theme-button:hover,
+.profile-button:hover {
+  background: var(--surface);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+/* RESPONSIVE */
+
+@media (max-width: 800px) {
+  .dejo-navbar {
+    padding: 16px 5%;
+    flex-wrap: wrap;
+  }
+
+  .navbar-links {
+    order: 3;
+
+    width: 100%;
+
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .navbar-links a {
+    padding: 12px 0;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .logo-english {
+    font-size: 30px;
+  }
+
+  .navbar-links {
+    gap: 8px;
+  }
+
+  .navbar-links a {
+    font-size: 11px;
+  }
+}
+
+
+========== .\frontend\src\App.css ==========
+/* =========================================
+   DEJO â€” HOME PAGE
+   MIDNIGHT BLUE THEME
+   ========================================= */
+
+.workspace-home {
+  width: 100%;
+  min-width: 0;
+  min-height: calc(100vh - 76px);
+  overflow-x: clip;
+  background: var(--background);
+  color: var(--text);
+}
+
+/* =========================================
+   HERO SECTION
+   ========================================= */
+
+.workspace-hero {
+  width: min(100% - 80px, 1440px);
+  margin: 0 auto;
+  padding: 85px 0 90px;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(28px, 4vw, 64px);
+}
+
+.workspace-hero-content {
+  min-width: 0;
+}
+
+.workspace-eyebrow {
+  display: inline-block;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.workspace-hero h1 {
+  margin: 24px 0;
+  font-family: 'Playfair Display', serif;
+  font-size: clamp(40px, 4.5vw, 72px);
+  font-weight: 500;
+  line-height: 1.12;
+  letter-spacing: -2px;
+}
+
+.workspace-hero h1 span {
+  color: var(--accent);
+}
+
+.workspace-hero-content > p {
+  max-width: 470px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.9;
+}
+
+/* =========================================
+   HERO BUTTONS
+   ========================================= */
+
+.workspace-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 35px;
+}
+
+.workspace-primary-button,
+.workspace-secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  min-height: 46px;
+  padding: 13px 22px;
+
+  border-radius: 9px;
+
+  font-size: 13px;
+  font-weight: 600;
+
+  transition: 0.2s ease;
+}
+
+.workspace-primary-button {
+  background: var(--accent);
+  color: #ffffff;
+  border: 1px solid var(--accent);
+}
+
+.workspace-primary-button:hover {
+  background: var(--accent-hover);
+}
+
+.workspace-secondary-button {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.workspace-secondary-button:hover {
+  border-color: var(--accent);
+}
+
+/* =========================================
+   DEMO IMAGE â€” NO FRAME
+   ========================================= */
+
+.workspace-preview {
+  width: 100%;
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 18px;
+
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.workspace-demo-image {
+  display: block;
+  width: 100%;
+  height: auto;
+
+  object-fit: contain;
+  border-radius: 12px;
+}
+
+.workspace-demo-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  padding: 12px 20px;
+
+  background: var(--surface);
+  color: var(--accent);
+
+  border: 1px solid var(--border);
+  border-radius: 9px;
+
+  font-size: 13px;
+  font-weight: 600;
+
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.workspace-demo-button:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+
+/* =========================================
+   IMAGE IMPORT SECTION
+   ========================================= */
+
+.import-section {
+  padding: 75px max(6%, calc((100% - 1270px) / 2));
+
+  background: var(--surface-secondary);
+
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.section-heading h2 {
+  margin: 14px 0 10px;
+  font-size: 29px;
+  font-weight: 600;
+  letter-spacing: -1px;
+}
+
+.section-heading p {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.import-grid {
+  margin-top: 35px;
+
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.import-card {
+  min-width: 0;
+  min-height: 190px;
+  padding: 26px 22px;
+
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 15px;
+
+  background: var(--surface);
+  color: var(--text);
+
+  border: 1px solid var(--border);
+  border-radius: 12px;
+
+  text-align: left;
+  cursor: pointer;
+
+  transition: 0.2s ease;
+}
+
+.import-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-3px);
+}
+
+.import-icon {
+  width: 42px;
+  height: 42px;
+
+  display: grid;
+  place-items: center;
+
+  border-radius: 10px;
+
+  background: var(--surface-secondary);
+  color: var(--accent);
+
+  font-size: 23px;
+}
+
+.import-card strong {
+  font-size: 14px;
+}
+
+.import-card > span:last-child {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* =========================================
+   IMAGE URL IMPORT
+   ========================================= */
+
+.url-import-panel {
+  margin-top: 25px;
+  padding: 25px;
+
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.url-import-panel label {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.url-import-controls {
+  display: flex;
+  gap: 12px;
+}
+
+.url-import-controls input {
+  flex: 1;
+  min-width: 0;
+  padding: 13px 15px;
+
+  background: var(--background);
+  color: var(--text);
+
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.url-import-controls button {
+  padding: 12px 20px;
+
+  background: var(--accent);
+  color: #ffffff;
+
+  border: 0;
+  border-radius: 8px;
+
+  font-weight: 600;
+}
+
+.workspace-message {
+  margin-top: 20px;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+/* =========================================
+   WORKFLOW SECTION
+   ========================================= */
+
+.workspace-info {
+  width: min(100% - 80px, 1440px);
+  margin: 0 auto;
+  padding: 75px 0 100px;
+
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 45px;
+}
+
+.workspace-info h2 {
+  margin-top: 14px;
+  font-family: 'Playfair Display', serif;
+  font-size: 36px;
+  font-weight: 500;
+}
+
+.workspace-info > p {
+  max-width: 350px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.workspace-info > a {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* =========================================
+   RESPONSIVE â€” TABLET
+   ========================================= */
+
+@media (max-width: 1200px) {
+  .workspace-hero {
+    grid-template-columns: 1fr;
+    gap: 45px;
+    padding-top: 65px;
+  }
+
+  .workspace-hero-content > p {
+    max-width: 650px;
+  }
+
+  .workspace-preview {
+    max-width: 800px;
+    margin: 0 auto;
+  }
+
+  .import-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .workspace-info {
+    flex-wrap: wrap;
+  }
+}
+
+/* =========================================
+   RESPONSIVE â€” MOBILE
+   ========================================= */
+
+@media (max-width: 600px) {
+  .workspace-hero,
+  .workspace-info {
+    width: calc(100% - 32px);
+  }
+
+  .workspace-hero {
+    padding: 48px 0 60px;
+    gap: 35px;
+  }
+
+  .workspace-hero h1 {
+    font-size: clamp(36px, 10vw, 48px);
+    letter-spacing: -1px;
+  }
+
+  .workspace-hero-content > p {
+    font-size: 14px;
+  }
+
+  .workspace-demo-image {
+    border-radius: 8px;
+  }
+
+  .preview-content {
+    min-height: 260px;
+    padding: 14px;
+  }
+
+  .import-section {
+    padding: 55px 16px;
+  }
+
+  .import-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .url-import-controls {
+    flex-direction: column;
+  }
+
+  .workspace-info {
+    padding: 55px 0;
+  }
+
+  .workspace-info h2 {
+    font-size: 30px;
+  }
+}
+
+
+========== .\backend\requirements.txt ==========
+fastapi
+uvicorn[standard]
+python-multipart
+opencv-python
+numpy
