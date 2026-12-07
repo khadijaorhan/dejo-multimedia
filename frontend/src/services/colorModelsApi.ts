@@ -1,9 +1,10 @@
-const API_BASE_URL = 'http://127.0.0.1:8000';
+﻿import { API_BASE_URL } from './config';
 
 export type ColorModelOperation =
   | 'cmy'
   | 'cmy_split'
   | 'cmy_merge'
+  | 'cmyk_combined'
   | 'cmyk'
   | 'reconstruct';
 

@@ -1,4 +1,5 @@
-const BASE = 'http://127.0.0.1:8000/api/my-gallery';
+﻿import { API_BASE_URL } from './config';
+const BASE = `${API_BASE_URL}/api/my-gallery`;
 
 export type GalleryItem = {
   id: number;
@@ -70,3 +71,5 @@ export async function setGalleryPublished(token: string, id: number, publish: bo
     method: 'POST', headers: { Authorization: `Bearer ${token}` },
   }));
 }
+
+

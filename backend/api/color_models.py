@@ -30,6 +30,7 @@ async def process_color_model_image(
         "cmy",
         "cmy_split",
         "cmy_merge",
+        "cmyk_combined",
         "cmyk",
         "reconstruct",
     }

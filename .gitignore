@@ -1,0 +1,28 @@
+﻿# Dependencies & Virtual Environments
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Build outputs
+frontend/dist/
+dist/
+build/
+
+# Database & Local Uploads & Secrets
+backend/dejo.db
+backend/.dejo-secret-key
+backend/uploads/
+.env
+.env.*
+
+# Backups, Archives & Temp Review Files
+_project_archive/
+backup-before-sections-08-09/
+Editor_AI_Package/
+*.zip
+*.txt
+*.log
+.DS_Store
+Thumbs.db

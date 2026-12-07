@@ -1,4 +1,4 @@
-const API_BASE_URL = 'http://127.0.0.1:8000';
+﻿import { API_BASE_URL } from './config';
 
 export type HistogramOperation =
   | 'matplotlib'
@@ -82,3 +82,4 @@ export async function generateInteractiveMask(image: Blob, region: MaskRegion): 
   const response = await histogramRequest(image, `mask/interactive?${query}`);
   return URL.createObjectURL(await response.blob());
 }
+

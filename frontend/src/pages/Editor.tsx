@@ -253,7 +253,12 @@ function Editor() {
 
   const isSection06ImageTool =
     activeSection === '06' &&
-    (activeTool === 'cmy' || activeTool === 'cmy_split' || activeTool === 'cmy_merge' || activeTool === 'cmyk' || activeTool === 'reconstruct');
+    (activeTool === 'cmy' ||
+      activeTool === 'cmy_split' ||
+      activeTool === 'cmy_merge' ||
+      activeTool === 'cmyk_combined' ||
+      activeTool === 'cmyk' ||
+      activeTool === 'reconstruct');
 
   const canConvertPixelWithoutImage =
     activeSection === '06' && activeTool === 'pixel_cmyk';
@@ -276,7 +281,11 @@ function Editor() {
     activeSection === '05'
       ? originalImage
       : activeSection === '06'
-        ? (activeTool === 'cmy' || activeTool === 'cmy_split' || activeTool === 'cmy_merge' || activeTool === 'cmyk')
+        ? (activeTool === 'cmy' ||
+          activeTool === 'cmy_split' ||
+          activeTool === 'cmy_merge' ||
+          activeTool === 'cmyk_combined' ||
+          activeTool === 'cmyk')
           ? colorModelImage ?? originalImage
           : originalImage
         : processedImage;
@@ -1841,7 +1850,9 @@ function Editor() {
                 <p className="studio-result-note">
                   {activeTool === 'cmyk'
                     ? 'Four CMYK ink separations. Darker areas represent more ink.'
-                    : 'CMY negative generated using the instructor’s Section 06 formulas.'}
+                    : activeTool === 'cmyk_combined'
+                      ? 'Combined 4-channel CMYK preview (Preview Trap: displayed as RGBA where K acts as Alpha).'
+                      : 'CMY negative generated using the instructor’s Section 06 formulas.'}
                 </p>
               </section>
             )}

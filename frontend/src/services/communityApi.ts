@@ -1,4 +1,5 @@
-const BASE = 'http://127.0.0.1:8000/api/community';
+﻿import { API_BASE_URL } from './config';
+const BASE = `${API_BASE_URL}/api/community`;
 export type Post = { id: number; user_id: number; author: string; title: string; operation: string; created_at: string; likes_count: number; liked: boolean };
 export type ProfileStats = { posts: number; edits: number; likes: number; operations: { operation: string; count: number }[] };
 async function request(url: string, token: string, method = 'GET'): Promise<Response> {
@@ -14,3 +15,5 @@ export async function getPostImage(token: string, id: number, version: 'original
 export async function toggleLike(token: string, post: Post): Promise<{ liked: boolean; likes_count: number }> {
   return (await request(`${BASE}/posts/${post.id}/like`, token, post.liked ? 'DELETE' : 'POST')).json();
 }
+
+

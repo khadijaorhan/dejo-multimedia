@@ -1,4 +1,4 @@
-const API_BASE_URL = 'http://127.0.0.1:8000';
+﻿import { API_BASE_URL } from './config';
 
 export async function processQuantization(image: Blob, bits: number): Promise<string> {
   if (![1, 2, 3, 4, 5].includes(bits)) {
@@ -20,3 +20,4 @@ export async function processQuantization(image: Blob, bits: number): Promise<st
   }
   return URL.createObjectURL(await response.blob());
 }
+

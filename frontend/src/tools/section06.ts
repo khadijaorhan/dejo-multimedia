@@ -26,6 +26,12 @@ export const section06Tools: ImageTool[] = [
     available: true,
   },
   {
+    id: 'cmyk_combined',
+    name: 'Combined CMYK',
+    description: 'Display the four CMYK channels combined and demonstrate the Preview Trap (K treated as Alpha).',
+    available: true,
+  },
+  {
     id: 'reconstruct',
     name: 'Reconstructed RGB',
     description: 'Reconstruct the RGB image from its CMYK channels.',

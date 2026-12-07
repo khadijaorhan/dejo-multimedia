@@ -134,6 +134,24 @@ def convert_to_cmyk(bgr_image):
 
 
 # ============================================================
+# 4A. COMBINED CMYK (PREVIEW TRAP)
+# Display the 4-channel CMYK image directly (Matplotlib reads it
+# as RGBA, where K is treated as Alpha)
+# ============================================================
+
+def generate_combined_cmyk(bgr_image):
+    _, cmyk_uint8 = convert_to_cmyk(bgr_image)
+
+    fig, ax = plt.subplots(figsize=(6, 5))
+    ax.imshow(cmyk_uint8)
+    ax.set_title("CMYK Image (4-Channel — Preview Trap)")
+    ax.axis("off")
+    fig.tight_layout()
+
+    return figure_to_png(fig)
+
+
+# ============================================================
 # 5. CMYK INK SEPARATIONS
 # ============================================================
 
@@ -262,6 +280,9 @@ def process_color_model(image_bytes: bytes, operation: str):
         )
 
         return encode_png(cmy_bgr)
+
+    if operation == "cmyk_combined":
+        return generate_combined_cmyk(bgr_image)
 
     if operation == "cmyk":
         return generate_cmyk_separations(bgr_image)
