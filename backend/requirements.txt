@@ -1,10 +1,11 @@
 ﻿fastapi
 uvicorn[standard]
 python-multipart
-opencv-python
+opencv-python-headless
 numpy
 matplotlib
 PyJWT
 pwdlib[argon2]
 pydantic[email]
 PyWavelets
+psycopg2-binary
